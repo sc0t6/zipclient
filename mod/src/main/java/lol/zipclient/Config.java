@@ -1,0 +1,68 @@
+package lol.zipclient;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import net.fabricmc.loader.api.FabricLoader;
+
+public final class Config {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("zipclient.json");
+
+    public boolean glass = true;
+    public int accent = 0xFFFFFFFF;
+    public boolean blur = true;
+    public boolean animations = true;
+    public boolean zipFont = true;
+    public boolean textShadow = true;
+    public Map<String, ModuleConfig> modules = new LinkedHashMap<>();
+    public Map<String, String> boostBackup;
+
+    public static final class ModuleConfig {
+        public boolean enabled;
+        public float x = -1;
+        public float y = -1;
+        public float scale = 1;
+        public boolean background = true;
+        public int color = 0xFFFFFFFF;
+        public Map<String, Boolean> flags = new HashMap<>();
+    }
+
+    public ModuleConfig module(String id) {
+        return modules.computeIfAbsent(id, k -> new ModuleConfig());
+    }
+
+    public static Config load() {
+        if (Files.isRegularFile(FILE)) {
+            try (Reader reader = Files.newBufferedReader(FILE)) {
+                Config config = GSON.fromJson(reader, Config.class);
+                if (config != null) {
+                    if (config.modules == null) config.modules = new LinkedHashMap<>();
+                    return config;
+                }
+            } catch (Exception e) {
+                ZipClient.LOG.warn("Could not read zipclient.json, using defaults", e);
+            }
+        }
+        return new Config();
+    }
+
+    public void save() {
+        try {
+            Files.createDirectories(FILE.getParent());
+            Path tmp = FILE.resolveSibling("zipclient.json.tmp");
+            try (Writer writer = Files.newBufferedWriter(tmp)) {
+                GSON.toJson(this, writer);
+            }
+            Files.move(tmp, FILE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            ZipClient.LOG.warn("Could not save zipclient.json", e);
+        }
+    }
+}

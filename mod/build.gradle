@@ -1,0 +1,68 @@
+def mc = project.findProperty("mc")
+def target = new Properties()
+file("versions/${mc}.properties").withInputStream { target.load(it) }
+def unobf = target.unobf == "true"
+
+buildscript {
+    repositories {
+        maven { url = "https://maven.fabricmc.net/" }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    def p = new Properties()
+    file("versions/${project.findProperty("mc")}.properties").withInputStream { p.load(it) }
+    dependencies {
+        classpath "net.fabricmc:fabric-loom:${p.loom}"
+    }
+}
+
+apply plugin: unobf ? "net.fabricmc.fabric-loom" : "fabric-loom"
+
+version = "${project.mod_version}+${target.minecraft}"
+group = project.maven_group
+base { archivesName = "zipclient" }
+
+sourceSets {
+    main {
+        java { srcDir "src/${target.family}/java" }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${target.minecraft}"
+    if (unobf) {
+        implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+        implementation "net.fabricmc.fabric-api:fabric-api:${target.fabric_api}"
+    } else {
+        mappings loom.officialMojangMappings()
+        modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+        modImplementation "net.fabricmc.fabric-api:fabric-api:${target.fabric_api}"
+    }
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "range", target.range
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version, "range": target.range
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    it.options.release = target.java as int
+    it.options.encoding = "UTF-8"
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(25) }
+}
+
+jar {
+    from("LICENSE") { rename { "${it}_zipclient" } }
+}
+
+tasks.register("dist", Copy) {
+    def out = unobf ? tasks.named("jar") : tasks.named("remapJar")
+    from(out)
+    into(rootProject.file("dist"))
+}
