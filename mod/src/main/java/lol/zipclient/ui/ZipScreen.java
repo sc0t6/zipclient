@@ -1,6 +1,6 @@
 package lol.zipclient.ui;
 
-import lol.zipclient.platform.Canvas;
+import com.mojang.blaze3d.platform.InputConstants;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -13,6 +13,7 @@ import lol.zipclient.hud.Hud;
 import lol.zipclient.hud.Module;
 import lol.zipclient.hud.Modules;
 import lol.zipclient.platform.BaseScreen;
+import lol.zipclient.platform.Canvas;
 import lol.zipclient.platform.Gfx;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.screens.Screen;
@@ -23,7 +24,11 @@ public class ZipScreen extends BaseScreen {
     private static final int[] COLORS = {0xFFFFFFFF, 0xFF8EC5FF, 0xFFB7A6FF, 0xFF7CE3A8, 0xFFFFC38A, 0xFFFF9AC1, 0xFFFFE680, 0xFFFF7A7A};
     private static final String[] TITLES = {"Home", "Modules", "Settings"};
     private static final Object[] ICONS = {Draw.ICON_HOME, Draw.ICON_MODULES, Draw.ICON_SETTINGS};
+    private static final float[] UI_SCALES = {0.8f, 0.9f, 1f, 1.15f, 1.3f};
+    private static final String[] UI_NAMES = {"80%", "90%", "100%", "115%", "130%"};
+    private static final Module.Category[] FILTERS = {null, Module.Category.INFO, Module.Category.PVP, Module.Category.GAME, Module.Category.VISUAL};
     private static int lastPage = 1;
+    private static int filter;
     private static float panelDX;
     private static float panelDY;
 
@@ -44,6 +49,7 @@ public class ZipScreen extends BaseScreen {
     private final Map<String, List<FormattedCharSequence>> wraps = new HashMap<>();
     private int page;
     private Module editing;
+    private KeyMapping listening;
     private long opened;
     private long changed;
     private long lastFrame;
@@ -57,6 +63,9 @@ public class ZipScreen extends BaseScreen {
     private float clipBottom;
     private Slider activeSlider;
     private boolean movingPanel;
+    private float ui = 1f;
+    private float vw;
+    private float vh;
     private int mouseX;
     private int mouseY;
 
@@ -97,12 +106,14 @@ public class ZipScreen extends BaseScreen {
         page = target;
         lastPage = target;
         editing = null;
+        listening = null;
         changed = System.nanoTime();
         scroll = scrollTarget = 0;
     }
 
     private void edit(Module m) {
         editing = m;
+        listening = null;
         changed = System.nanoTime();
         scroll = scrollTarget = 0;
     }
@@ -118,23 +129,45 @@ public class ZipScreen extends BaseScreen {
         }
     }
 
+    private float[] panel() {
+        float pw = Math.max(340, Math.min(vw - 40, 580));
+        float ph = Math.max(230, Math.min(vh - 30, 384));
+        return new float[]{Math.round((vw - pw) / 2f + panelDX), Math.round((vh - ph) / 2f + panelDY), pw, ph};
+    }
+
     @Override
-    protected void draw(Canvas g, int mx, int my) {
+    protected void draw(Canvas g, int rawX, int rawY) {
         long now = System.nanoTime();
         dt = lastFrame == 0 ? 0.016f : Math.min(0.1f, (now - lastFrame) / 1e9f);
         lastFrame = now;
-        mouseX = mx;
-        mouseY = my;
+        ui = ZipClient.config().uiScale;
+        vw = width / ui;
+        vh = height / ui;
+        mouseX = (int) (rawX / ui);
+        mouseY = (int) (rawY / ui);
         hits.clear();
         sliders.clear();
         Theme t = Theme.current();
         float open = animated() ? ease((now - opened) / 2.2e8f) : 1f;
+        g.push();
+        g.scale(ui, ui);
+        Draw.ui = ui;
         Draw.alpha = open;
+        try {
+            body(g, t, open, now);
+        } finally {
+            Draw.alpha = 1f;
+            Draw.ui = 1f;
+            g.pop();
+        }
+    }
 
-        float pw = Math.max(340, Math.min(width - 40, 580));
-        float ph = Math.max(230, Math.min(height - 30, 384));
-        float px = Math.round((width - pw) / 2f + panelDX);
-        float py = Math.round((height - ph) / 2f + panelDY + (1 - open) * 10);
+    private void body(Canvas g, Theme t, float open, long now) {
+        float[] p = panel();
+        float px = p[0];
+        float py = p[1] + (1 - open) * 10;
+        float pw = p[2];
+        float ph = p[3];
         float radius = 14;
 
         if (t.glass()) {
@@ -152,7 +185,7 @@ public class ZipScreen extends BaseScreen {
         tabs(g, t, px + pw / 2f, py + 36);
 
         String title = editing != null ? editing.name : TITLES[page];
-        Draw.centered(g, Draw.ui(title, Draw.BOLD), px + pw / 2f, py + 74, t.text(), 1.5f, t.glass());
+        Draw.centered(g, Draw.ui(title, Draw.BOLD, 1.5f), px + pw / 2f, py + 74, t.text(), 1.5f, t.glass());
 
         float cx = px + 18;
         float cw = pw - 36;
@@ -191,9 +224,8 @@ public class ZipScreen extends BaseScreen {
 
         float hx = px + pw / 2f - 32;
         float hy = py + ph - 13;
-        boolean handleHover = movingPanel || inside(mx, my, hx - 6, hy - 6, 76, 16);
+        boolean handleHover = movingPanel || inside(mouseX, mouseY, hx - 6, hy - 6, 76, 16);
         Draw.rect(g, hx, hy, 64, 5, 2.5f, handleHover ? Draw.mix(t.track(), 0xFFFFFFFF, 0.3f) : t.track());
-        Draw.alpha = 1f;
     }
 
     private void tabs(Canvas g, Theme t, float centerX, float y) {
@@ -229,7 +261,7 @@ public class ZipScreen extends BaseScreen {
             Draw.face(g, x + 3, yy + 3, 24);
         }
         String name = mc.getUser().getName();
-        Draw.string(g, Draw.ui("Welcome back, " + name, Draw.BOLD), x + 40, yy + 3, t.text(), 1.25f, t.glass());
+        Draw.string(g, Draw.ui("Welcome back, " + name, Draw.BOLD, 1.25f), x + 40, yy + 3, t.text(), 1.25f, t.glass());
         String where = mc.getCurrentServer() != null ? "Playing on " + mc.getCurrentServer().ip
                 : mc.hasSingleplayerServer() ? "Playing in singleplayer" : "Not in a world";
         Draw.string(g, Draw.ui(where + "  ·  Zip Client " + ZipClient.version.split("\\+")[0], Draw.BODY), x + 40, yy + 19, t.muted(), 1f, false);
@@ -253,7 +285,7 @@ public class ZipScreen extends BaseScreen {
             card(g, t, sx, yy, sw, 46, null, false);
             Draw.string(g, Draw.ui(labels[i], Draw.SMALL_SEMI), sx + 10, yy + 8, t.faint(), 1f, false);
             int vc = i == 1 && mc.getConnection() != null ? Modules.color(ping) : t.text();
-            Draw.string(g, Draw.ui(values[i], Draw.SEMI), sx + 10, yy + 21, vc, 1.45f, false);
+            Draw.string(g, Draw.ui(values[i], Draw.SEMI, 1.45f), sx + 10, yy + 21, vc, 1.45f, false);
         }
         yy += 58;
 
@@ -261,8 +293,8 @@ public class ZipScreen extends BaseScreen {
         yy += 12;
         float aw = (w - gap * 2) / 3f;
         action(g, t, x, yy, aw, Draw.ICON_MODULES, "Edit HUD layout", "Drag your modules anywhere on the screen.", () -> Gfx.open(new HudEditScreen(this)));
-        action(g, t, x + aw + gap, yy, aw, Draw.ICON_LAYERS, "Modules", "Turn on FPS, coordinates, ping and more.", () -> go(1));
-        action(g, t, x + (aw + gap) * 2, yy, aw, Draw.ICON_SETTINGS, "Settings", "Liquid Glass or Normal, colors and FPS boost.", () -> go(2));
+        action(g, t, x + aw + gap, yy, aw, Draw.ICON_LAYERS, "Modules", "Keystrokes, compass, motion blur and more.", () -> go(1));
+        action(g, t, x + (aw + gap) * 2, yy, aw, Draw.ICON_SETTINGS, "Settings", "Style, menu size, colors and key binds.", () -> go(2));
         yy += 66;
 
         Component tip = Draw.ui("Press " + ZipClient.menuKey.getTranslatedKeyMessage().getString() + " to open Zip at any time.", Draw.BODY);
@@ -282,30 +314,41 @@ public class ZipScreen extends BaseScreen {
     }
 
     private float modules(Canvas g, Theme t, float x, float y, float w) {
+        String[] names = new String[FILTERS.length];
+        for (int i = 0; i < FILTERS.length; i++) names[i] = FILTERS[i] == null ? "All" : FILTERS[i].label;
+        segmentedLeft(g, t, x, y, names, filter, i -> {
+            filter = i;
+            scroll = scrollTarget = 0;
+        }, "filter");
+        float top = y + 28;
+        List<Module> list = Modules.of(FILTERS[filter]);
         int cols = w < 420 ? 2 : 3;
         float gap = 10;
         float cardW = (w - gap * (cols - 1)) / cols;
         float cardH = 86;
-        for (int i = 0; i < Modules.ALL.size(); i++) {
-            Module m = Modules.ALL.get(i);
+        for (int i = 0; i < list.size(); i++) {
+            Module m = list.get(i);
             float cx = x + (i % cols) * (cardW + gap);
-            float cy = y + (i / cols) * (cardH + gap);
+            float cy = top + (i / cols) * (cardH + gap);
             moduleCard(g, t, m, cx, cy, cardW, cardH);
         }
-        int rows = (Modules.ALL.size() + cols - 1) / cols;
-        return rows * (cardH + gap) - gap;
+        int rows = (list.size() + cols - 1) / cols;
+        return top - y + rows * (cardH + gap) - gap;
     }
 
     private void moduleCard(Canvas g, Theme t, Module m, float x, float y, float w, float h) {
+        if (y > clipBottom || y + h < clipTop) return;
         boolean hover = inside(mouseX, mouseY, x, y, w, h);
         card(g, t, x, y, w, h, m.id, hover);
         float on = anim("on" + m.id, m.enabled(), 14);
-        if (on > 0) {
-            Draw.rect(g, x + w - 16, y + 12, 6, 6, 3, Draw.withAlpha(t.accent(), on));
-        }
-        Draw.string(g, Draw.ui(m.name, Draw.SEMI), x + 11, y + 10, t.text(), 1.1f, false);
+        if (on > 0) Draw.rect(g, x + w - 16, y + 12, 6, 6, 3, Draw.withAlpha(t.accent(), on));
+        Draw.string(g, Draw.ui(m.name, Draw.SEMI, 1.1f), x + 11, y + 10, t.text(), 1.1f, false);
         lines(g, m.description, Draw.BODY, x + 11, y + 26, w - 22, t.muted(), 2, 1f);
         float by = y + h - 25;
+        if (!m.available()) {
+            Draw.string(g, Draw.ui(m.unavailable(), Draw.SMALL), x + 11, by + 4, t.faint(), 1f, false);
+            return;
+        }
         Component enable = Draw.ui(m.enabled() ? "Enabled" : "Enable", Draw.SEMI);
         Component custom = Draw.ui("Customise", Draw.SEMI);
         float ew = Draw.width(enable) + 18;
@@ -319,45 +362,76 @@ public class ZipScreen extends BaseScreen {
 
     private float customise(Canvas g, Theme t, Module m, float x, float y, float w) {
         Config.ModuleConfig c = m.config();
+        Module.Kind kind = m.kind();
         float yy = y;
         Component back = Draw.ui("‹  Modules", Draw.SEMI);
         button(g, t, back, x, yy, Draw.width(back) + 18, 16, false, "back", () -> edit(null));
-        Component move = Draw.ui("Move on screen", Draw.SEMI);
-        float mw = Draw.width(move) + 18;
-        button(g, t, move, x + w - mw, yy, mw, 16, false, "move", () -> Gfx.open(new HudEditScreen(this)));
+        if (m.placeable()) {
+            Component move = Draw.ui("Move on screen", Draw.SEMI);
+            float mw = Draw.width(move) + 18;
+            button(g, t, move, x + w - mw, yy, mw, 16, false, "move", () -> Gfx.open(new HudEditScreen(this)));
+        }
         yy += 26;
 
-        card(g, t, x, yy, w, 52, null, false);
-        if (m.text().isEmpty()) m.refresh(minecraft);
-        float[] b = Hud.box(m, Modules.ALL.indexOf(m), width, height);
-        float bw = b[2], bh = b[3];
-        Draw.string(g, Draw.ui("PREVIEW", Draw.SMALL_SEMI), x + 10, yy + 7, t.faint(), 1f, false);
-        Hud.draw(g, m, Modules.ALL.indexOf(m), Math.round(x + w / 2f - bw / 2f), Math.round(yy + 28 - bh / 2f), bw, bh);
-        yy += 62;
-
-        float rowsTop = yy;
-        int rows = 4 + m.flags.size();
-        float rowH = 34;
-        card(g, t, x, rowsTop, w, rows * rowH, null, false);
-        int r = 0;
-        rowLabel(g, t, x, yy, w, r++, "Enabled", "Show this module on your screen.");
-        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, m.enabled(), "t-en", () -> m.setEnabled(!m.enabled()));
-        yy += rowH;
-        rowLabel(g, t, x, yy, w, r++, "Background", "Draw a box behind the text.");
-        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.background, "t-bg", () -> c.background = !c.background);
-        yy += rowH;
-        rowLabel(g, t, x, yy, w, r++, "Size", Math.round(c.scale * 100) + "%");
-        slider(g, t, x + w - 132, yy + rowH / 2f - 7, 120, c.scale, 0.5f, 2.5f, v -> c.scale = Math.round(v * 20) / 20f);
-        yy += rowH;
-        rowLabel(g, t, x, yy, w, r++, "Text color", null);
-        swatches(g, t, x + w - 12 - COLORS.length * 17 + 5, yy + rowH / 2f - 6, c.color, v -> c.color = v);
-        yy += rowH;
-        for (Module.Flag f : m.flags) {
-            rowLabel(g, t, x, yy, w, r++, f.label(), f.description());
-            toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, m.flag(f.key()), "f-" + f.key(), () -> m.setFlag(f.key(), !m.flag(f.key())));
-            yy += rowH;
+        if (Hud.drawn(m)) {
+            float[] b = Hud.box(m, Modules.ALL.indexOf(m), (int) vw, (int) vh);
+            float bw = b[2], bh = b[3];
+            float ph = Math.max(52, bh + 30);
+            card(g, t, x, yy, w, ph, null, false);
+            if (m.text().isEmpty()) m.refresh(minecraft);
+            Draw.string(g, Draw.ui("PREVIEW", Draw.SMALL_SEMI), x + 10, yy + 7, t.faint(), 1f, false);
+            Hud.draw(g, m, Modules.ALL.indexOf(m), Draw.snap(x + w / 2f - bw / 2f), Draw.snap(yy + 18 + (ph - 18) / 2f - bh / 2f), bw, bh);
+            yy += ph + 10;
+        } else {
+            float ph = 40;
+            card(g, t, x, yy, w, ph, null, false);
+            lines(g, m.description + (kind == Module.Kind.VANILLA ? " Turn it on, then use Move on screen." : ""), Draw.BODY, x + 12, yy + 10, w - 24, t.muted(), 2, 1f);
+            yy += ph + 10;
         }
-        yy += 10;
+
+        float rowH = 34;
+        float[] cursor = {yy};
+        int[] index = {0};
+        float rowsTop = yy;
+        int count = 2 + m.flags.size() + m.ranges().size();
+        if (kind == Module.Kind.TEXT || kind == Module.Kind.CUSTOM) count += 3;
+        if (kind == Module.Kind.VANILLA) count += 1;
+        card(g, t, x, rowsTop, w, count * rowH, null, false);
+
+        row(g, t, x, cursor, w, index, "Enabled", "Turn this module on or off.");
+        toggle(g, t, x + w - 36, cursor[0] - rowH / 2f - 6.5f, m.enabled(), "t-en", () -> m.setEnabled(!m.enabled()));
+        if (kind == Module.Kind.TEXT || kind == Module.Kind.CUSTOM) {
+            row(g, t, x, cursor, w, index, "Background", "Draw a box behind it.");
+            toggle(g, t, x + w - 36, cursor[0] - rowH / 2f - 6.5f, c.background, "t-bg", () -> {
+                c.background = !c.background;
+                Hud.invalidate();
+            });
+        }
+        if (kind != Module.Kind.EFFECT) {
+            row(g, t, x, cursor, w, index, "Size", Math.round(c.scale * 100) + "%");
+            slider(g, t, x + w - 132, cursor[0] - rowH / 2f - 7, 120, c.scale, 0.5f, 2.5f, v -> c.scale = Math.round(v * 20) / 20f);
+        }
+        if (kind == Module.Kind.TEXT || kind == Module.Kind.CUSTOM) {
+            row(g, t, x, cursor, w, index, "Text color", null);
+            swatches(g, t, x + w - 12 - COLORS.length * 17 + 5, cursor[0] - rowH / 2f - 6, c.color, v -> c.color = v);
+        }
+        for (Module.Flag f : m.flags) {
+            row(g, t, x, cursor, w, index, f.label(), f.description());
+            toggle(g, t, x + w - 36, cursor[0] - rowH / 2f - 6.5f, m.flag(f.key()), "f-" + f.key(), () -> {
+                m.setFlag(f.key(), !m.flag(f.key()));
+                Hud.invalidate();
+            });
+        }
+        for (Module.Range r : m.ranges()) {
+            row(g, t, x, cursor, w, index, r.label(), r.description());
+            float[] vals = r.values();
+            int sel = 0;
+            for (int i = 0; i < vals.length; i++) if (Math.abs(vals[i] - m.value(r.key())) < 0.001f) sel = i;
+            segmented(g, t, x + w - 12, cursor[0] - rowH / 2f - 9, r.names(), sel, i -> m.setValue(r.key(), vals[i]), "r-" + r.key());
+        }
+        row(g, t, x, cursor, w, index, "Toggle key", "Turn this module on and off in game.");
+        keyButton(g, t, m.key, x + w - 12, cursor[0] - rowH / 2f - 8, "k-" + m.id);
+        yy = cursor[0] + 10;
         Component reset = Draw.ui("Reset this module", Draw.SEMI);
         button(g, t, reset, x, yy, Draw.width(reset) + 18, 16, false, "reset", () -> {
             Config.ModuleConfig fresh = new Config.ModuleConfig();
@@ -369,7 +443,13 @@ public class ZipScreen extends BaseScreen {
         return yy + 18 - y;
     }
 
+    private void row(Canvas g, Theme t, float x, float[] cursor, float w, int[] index, String label, String desc) {
+        rowLabel(g, t, x, cursor[0], w, index[0]++, label, desc);
+        cursor[0] += 34;
+    }
+
     private void rowLabel(Canvas g, Theme t, float x, float y, float w, int index, String label, String desc) {
+        if (y > clipBottom || y + 34 < clipTop) return;
         if (index > 0) Draw.rect(g, x + 10, y, w - 20, 0.5f, 0, t.cardEdge());
         if (desc == null) {
             Draw.string(g, Draw.ui(label, Draw.SEMI), x + 12, y + 13, t.text(), 1f, false);
@@ -385,20 +465,28 @@ public class ZipScreen extends BaseScreen {
         float yy = y;
 
         yy = section(g, t, x, yy, "APPEARANCE");
-        card(g, t, x, yy, w, rowH * 4, null, false);
+        card(g, t, x, yy, w, rowH * 5, null, false);
         rowLabel(g, t, x, yy, w, 0, "UI style", "How Zip menus and the HUD look.");
         segmented(g, t, x + w - 12, yy + rowH / 2f - 9, new String[]{"Normal", "Liquid Glass"}, c.glass ? 1 : 0, i -> {
             c.glass = i == 1;
             c.save();
         }, "style");
         yy += rowH;
-        rowLabel(g, t, x, yy, w, 1, "Accent color", "Used for toggles, sliders and enabled buttons.");
+        rowLabel(g, t, x, yy, w, 1, "Menu size", "Make this menu bigger or smaller.");
+        int uiIndex = 2;
+        for (int i = 0; i < UI_SCALES.length; i++) if (Math.abs(UI_SCALES[i] - c.uiScale) < 0.01f) uiIndex = i;
+        segmented(g, t, x + w - 12, yy + rowH / 2f - 9, UI_NAMES, uiIndex, i -> {
+            c.uiScale = UI_SCALES[i];
+            wraps.clear();
+        }, "ui");
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 2, "Accent color", "Used for toggles, sliders and enabled buttons.");
         swatches(g, t, x + w - 12 - COLORS.length * 17 + 5, yy + rowH / 2f - 6, c.accent, v -> c.accent = v);
         yy += rowH;
-        rowLabel(g, t, x, yy, w, 2, "Background blur", "Blur the game behind the menu in Liquid Glass.");
+        rowLabel(g, t, x, yy, w, 3, "Background blur", "Blur the game behind the menu in Liquid Glass.");
         toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.blur, "s-blur", () -> c.blur = !c.blur);
         yy += rowH;
-        rowLabel(g, t, x, yy, w, 3, "Animations", "Smooth opening, hover and page changes.");
+        rowLabel(g, t, x, yy, w, 4, "Animations", "Smooth opening, hover and page changes.");
         toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.animations, "s-anim", () -> c.animations = !c.animations);
         yy += rowH + 12;
 
@@ -419,6 +507,15 @@ public class ZipScreen extends BaseScreen {
         button(g, t, edit, x + w - 12 - ew, yy + rowH / 2f - 8, ew, 16, false, "s-edit", () -> Gfx.open(new HudEditScreen(this)));
         yy += rowH + 12;
 
+        yy = section(g, t, x, yy, "CONTROLS");
+        card(g, t, x, yy, w, rowH * 2, null, false);
+        rowLabel(g, t, x, yy, w, 0, "Open menu", "Click, then press a key. Backspace clears it.");
+        keyButton(g, t, ZipClient.menuKey, x + w - 12, yy + rowH / 2f - 8, "k-menu");
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 1, "Edit HUD layout", "Jump straight into moving your modules.");
+        keyButton(g, t, ZipClient.hudKey, x + w - 12, yy + rowH / 2f - 8, "k-hud");
+        yy += rowH + 12;
+
         yy = section(g, t, x, yy, "PERFORMANCE");
         List<String> found = Boost.detected();
         float perfH = rowH + 30;
@@ -432,16 +529,7 @@ public class ZipScreen extends BaseScreen {
         });
         String mods = found.isEmpty() ? "No optimization mods found. Sodium and Lithium help the most." : "Working with " + String.join(", ", found) + ".";
         lines(g, mods, Draw.SMALL, x + 12, yy + rowH + 2, w - 24, t.muted(), 2, 1f);
-        yy += perfH + 12;
-
-        yy = section(g, t, x, yy, "CONTROLS");
-        card(g, t, x, yy, w, rowH, null, false);
-        rowLabel(g, t, x, yy, w, 0, "Open menu", "Change it in Options, Controls, Key Binds.");
-        Component key = Draw.ui(ZipClient.menuKey.getTranslatedKeyMessage().getString(), Draw.SEMI);
-        float kw = Draw.width(key) + 16;
-        Draw.rect(g, x + w - 12 - kw, yy + rowH / 2f - 8, kw, 16, 5, t.pill());
-        Draw.centered(g, key, x + w - 12 - kw / 2f, yy + rowH / 2f - 4, t.text(), 1f, false);
-        yy += rowH;
+        yy += perfH;
         return yy - y;
     }
 
@@ -463,7 +551,8 @@ public class ZipScreen extends BaseScreen {
     }
 
     private void button(Canvas g, Theme t, Component label, float x, float y, float w, float h, boolean filled, String key, Runnable action) {
-        boolean hover = inside(mouseX, mouseY, x, y, w, h) && visible(y, h);
+        if (!visible(y, h)) return;
+        boolean hover = inside(mouseX, mouseY, x, y, w, h);
         float a = anim("b" + key, hover, 18);
         float f = anim("f" + key, filled, 14);
         int base = Draw.mix(t.button(), t.buttonHover(), a);
@@ -474,7 +563,17 @@ public class ZipScreen extends BaseScreen {
         hit(x, y, w, h, action, true);
     }
 
+    private void keyButton(Canvas g, Theme t, KeyMapping mapping, float right, float y, String key) {
+        if (mapping == null) return;
+        boolean active = listening == mapping;
+        String name = active ? "Press a key…" : mapping.isUnbound() ? "Not set" : mapping.getTranslatedKeyMessage().getString();
+        Component label = Draw.ui(name, Draw.SEMI);
+        float w = Math.max(64, Draw.width(label) + 20);
+        button(g, t, label, right - w, y, w, 16, active, key, () -> listening = active ? null : mapping);
+    }
+
     private void toggle(Canvas g, Theme t, float x, float y, boolean on, String key, Runnable flip) {
+        if (!visible(y, 13)) return;
         float a = anim("tg" + key, on, 16);
         int off = t.glass() ? 0x38FFFFFF : 0xFF4A4A4A;
         Draw.rect(g, x, y, 24, 13, 6.5f, Draw.mix(off, t.accent(), a));
@@ -487,6 +586,13 @@ public class ZipScreen extends BaseScreen {
     }
 
     private void segmented(Canvas g, Theme t, float right, float y, String[] labels, int selected, IntConsumer set, String key) {
+        float total = 4;
+        for (String label : labels) total += Draw.width(Draw.ui(label, Draw.SEMI)) + 18;
+        segmentedLeft(g, t, right - total, y, labels, selected, set, key);
+    }
+
+    private void segmentedLeft(Canvas g, Theme t, float x, float y, String[] labels, int selected, IntConsumer set, String key) {
+        if (!visible(y, 18)) return;
         float[] ws = new float[labels.length];
         Component[] cs = new Component[labels.length];
         float total = 4;
@@ -495,7 +601,6 @@ public class ZipScreen extends BaseScreen {
             ws[i] = Draw.width(cs[i]) + 18;
             total += ws[i];
         }
-        float x = right - total;
         Draw.rect(g, x, y, total, 18, 7, t.pill());
         float sx = x + 2;
         for (int i = 0; i < selected; i++) sx += ws[i];
@@ -517,6 +622,7 @@ public class ZipScreen extends BaseScreen {
     }
 
     private void swatches(Canvas g, Theme t, float x, float y, int current, IntConsumer set) {
+        if (!visible(y, 12)) return;
         for (int i = 0; i < COLORS.length; i++) {
             float sx = x + i * 17;
             boolean sel = COLORS[i] == current;
@@ -532,27 +638,30 @@ public class ZipScreen extends BaseScreen {
     }
 
     private void slider(Canvas g, Theme t, float x, float y, float w, float value, float min, float max, FloatSetter setter) {
+        if (!visible(y, 14)) return;
         float f = (value - min) / (max - min);
         Draw.rect(g, x, y + 5, w, 4, 2, t.glass() ? 0x38FFFFFF : 0xFF4A4A4A);
         Draw.rect(g, x, y + 5, Math.max(4, w * f), 4, 2, t.accent());
         Draw.rect(g, x + w * f - 5, y + 2, 10, 10, 5, 0xFFFFFFFF);
         if (!t.glass()) Draw.outline(g, x + w * f - 5, y + 2, 10, 10, 5, 0x30000000);
-        if (visible(y, 14)) sliders.add(new Slider(x - 5, y, w + 10, 14, min, max, v -> {
+        sliders.add(new Slider(x - 5, y, w + 10, 14, min, max, v -> {
             setter.set(v);
             Hud.invalidate();
         }));
     }
 
     private void lines(Canvas g, String text, String font, float x, float y, float w, int color, int max, float size) {
-        String key = text + "|" + (int) w + "|" + size + "|" + font;
-        List<FormattedCharSequence> split = wraps.computeIfAbsent(key, k -> minecraft.font.split(Draw.ui(text, font), (int) (w / size)));
+        if (y > clipBottom || y + max * 10 < clipTop) return;
+        String variant = Draw.variant(font, size);
+        String key = text + "|" + (int) w + "|" + size + "|" + variant;
+        List<FormattedCharSequence> split = wraps.computeIfAbsent(key, k -> minecraft.font.split(Draw.ui(text, font, size), (int) (w / size)));
         for (int i = 0; i < Math.min(max, split.size()); i++) {
             Draw.sequence(g, split.get(i), x, y + i * 10 * size, color, size);
         }
     }
 
     private boolean visible(float y, float h) {
-        return y + h > clipTop && y < clipBottom;
+        return y + h > clipTop && y < clipBottom || clipTop == clipBottom;
     }
 
     private void hit(float x, float y, float w, float h, Runnable action, boolean clipped) {
@@ -570,8 +679,21 @@ public class ZipScreen extends BaseScreen {
         return mx >= x && mx < x + w && my >= y && my < y + h;
     }
 
+    private void bind(Object key) {
+        KeyMapping mapping = listening;
+        listening = null;
+        if (mapping == null) return;
+        Gfx.bind(mapping, key);
+    }
+
     @Override
-    protected boolean onClick(double mx, double my, int button) {
+    protected boolean onClick(double rawX, double rawY, int button) {
+        double mx = rawX / ui;
+        double my = rawY / ui;
+        if (listening != null && button >= 3) {
+            bind(Gfx.mouseKey(button));
+            return true;
+        }
         if (button != 0) return false;
         for (Slider s : sliders) {
             if (inside(mx, my, s.x, s.y, s.w, s.h)) {
@@ -580,18 +702,18 @@ public class ZipScreen extends BaseScreen {
                 return true;
             }
         }
+        KeyMapping before = listening;
         for (int i = hits.size() - 1; i >= 0; i--) {
             Hit h = hits.get(i);
             if (inside(mx, my, h.x, h.y, h.w, h.h)) {
                 h.action.run();
+                if (listening == before) listening = null;
                 return true;
             }
         }
-        float pw = Math.max(340, Math.min(width - 40, 580));
-        float ph = Math.max(230, Math.min(height - 30, 384));
-        float px = Math.round((width - pw) / 2f + panelDX);
-        float py = Math.round((height - ph) / 2f + panelDY);
-        if (inside(mx, my, px + pw / 2f - 38, py + ph - 19, 76, 16)) {
+        listening = null;
+        float[] p = panel();
+        if (inside(mx, my, p[0] + p[2] / 2f - 38, p[1] + p[3] - 19, 76, 16)) {
             movingPanel = true;
             return true;
         }
@@ -607,14 +729,14 @@ public class ZipScreen extends BaseScreen {
     }
 
     @Override
-    protected boolean onDrag(double mx, double my, double dx, double dy) {
+    protected boolean onDrag(double rawX, double rawY, double dx, double dy) {
         if (activeSlider != null) {
-            drag(mx);
+            drag(rawX / ui);
             return true;
         }
         if (movingPanel) {
-            panelDX = Math.max(-width / 2f + 60, Math.min(width / 2f - 60, panelDX + (float) dx));
-            panelDY = Math.max(-height / 2f + 40, Math.min(height / 2f - 40, panelDY + (float) dy));
+            panelDX = Math.max(-vw / 2f + 60, Math.min(vw / 2f - 60, panelDX + (float) (dx / ui)));
+            panelDY = Math.max(-vh / 2f + 40, Math.min(vh / 2f - 40, panelDY + (float) (dy / ui)));
             return true;
         }
         return false;
@@ -639,7 +761,13 @@ public class ZipScreen extends BaseScreen {
     }
 
     @Override
-    protected boolean onKey(int key, boolean escape, boolean menuKey) {
+    protected boolean onKey(int key, int scancode, boolean escape, boolean menuKey) {
+        if (listening != null) {
+            if (escape) listening = null;
+            else if (key == InputConstants.KEY_BACKSPACE || key == InputConstants.KEY_DELETE) bind(Gfx.unbound());
+            else bind(Gfx.keyboardKey(key, scancode));
+            return true;
+        }
         if (escape && editing != null) {
             edit(null);
             return true;
@@ -655,6 +783,7 @@ public class ZipScreen extends BaseScreen {
     public void onClose() {
         ZipClient.config().save();
         Draw.alpha = 1f;
+        Draw.ui = 1f;
         Gfx.open(parent);
     }
 }

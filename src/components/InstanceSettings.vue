@@ -249,7 +249,7 @@ onMounted(async () => {
       <div class="row between">
         <div>
           <h4>Use Zip Client</h4>
-          <div class="note">{{ zip?.label ?? "Zip Client — Coming Soon" }}</div>
+          <div class="note">{{ zip?.label ?? "Zip Client" }}</div>
         </div>
         <Toggle v-model="form.zipClient" :disabled="!zip?.available" label="Use Zip Client" />
       </div>

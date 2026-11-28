@@ -1,5 +1,6 @@
 package lol.zipclient.platform;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -29,7 +30,7 @@ public abstract class BaseScreen extends Screen {
         return false;
     }
 
-    protected boolean onKey(int key, boolean escape, boolean menuKey) {
+    protected boolean onKey(int key, int scancode, boolean escape, boolean menuKey) {
         return false;
     }
 
@@ -79,7 +80,7 @@ public abstract class BaseScreen extends Screen {
     @Override
     public boolean keyPressed(int code, int scancode, int modifiers) {
         KeyMapping key = menuKey();
-        if (onKey(code, code == 256, key != null && key.matches(code, scancode))) return true;
+        if (onKey(code, scancode, code == InputConstants.KEY_ESCAPE, key != null && key.matches(code, scancode))) return true;
         return super.keyPressed(code, scancode, modifiers);
     }
 }

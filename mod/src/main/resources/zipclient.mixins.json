@@ -2,6 +2,6 @@
   "required": true,
   "package": "lol.zipclient.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["PlayerTabOverlayMixin"],
+  "client": ["KeyMappingMixin", "MultiPlayerGameModeMixin"],
   "injectors": { "defaultRequire": 1 }
 }

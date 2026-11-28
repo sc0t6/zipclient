@@ -21,6 +21,7 @@ public final class Config {
     public boolean animations = true;
     public boolean zipFont = true;
     public boolean textShadow = true;
+    public float uiScale = 1f;
     public Map<String, ModuleConfig> modules = new LinkedHashMap<>();
     public Map<String, String> boostBackup;
 
@@ -32,10 +33,14 @@ public final class Config {
         public boolean background = true;
         public int color = 0xFFFFFFFF;
         public Map<String, Boolean> flags = new HashMap<>();
+        public Map<String, Float> values = new HashMap<>();
     }
 
     public ModuleConfig module(String id) {
-        return modules.computeIfAbsent(id, k -> new ModuleConfig());
+        ModuleConfig c = modules.computeIfAbsent(id, k -> new ModuleConfig());
+        if (c.flags == null) c.flags = new HashMap<>();
+        if (c.values == null) c.values = new HashMap<>();
+        return c;
     }
 
     public static Config load() {

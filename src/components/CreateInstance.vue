@@ -9,6 +9,7 @@ import ModItem from "./ModItem.vue";
 import ModDetails from "./ModDetails.vue";
 import IconPicker from "./IconPicker.vue";
 import { randomPreset } from "../presets";
+import zipBanner from "../assets/zipclient-banner.jpg";
 import { api, errorText, formatCount, loaderNames, type ImportResult, type Loader, type OptimizePreset, type SearchHit } from "../api";
 import { importFile, importing, importPath, installModpack, type ImportKind } from "../importer";
 import { icons } from "../icons";
@@ -80,6 +81,32 @@ function loadPreset() {
 
 watch([minecraft, loader, optimized], loadPreset);
 
+const zipReady = ref(false);
+const zipApplied = ref(false);
+const zipOn = computed(() => zipApplied.value && zipReady.value && loader.value === "fabric");
+
+watch(
+  minecraft,
+  async (mc) => {
+    const status = mc ? await api.zipClientStatus(mc, "fabric").catch(() => null) : null;
+    if (mc === minecraft.value) zipReady.value = !!status?.available;
+  },
+  { immediate: true },
+);
+
+watch(loader, (l) => {
+  if (l !== "fabric") zipApplied.value = false;
+});
+
+function applyZip() {
+  if (zipOn.value) {
+    zipApplied.value = false;
+    return;
+  }
+  loader.value = "fabric";
+  zipApplied.value = true;
+}
+
 const gb = (mb: number) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`;
 
 const query = ref("");
@@ -121,6 +148,7 @@ async function create() {
       icon: icon.value,
       ...(horizon ? {} : { memoryWarning: memoryWarning.value, fastLaunch: fastLaunch.value }),
       ...(tuned ? { memoryMin: tuned.memoryMin, memoryMax: tuned.memoryMax, jvmArgs: tuned.jvmArgs } : {}),
+      ...(zipOn.value ? { zipClient: true } : {}),
     });
     app.replaceInstance(final);
     app.quickInstance = instance.id;
@@ -227,6 +255,16 @@ onMounted(() => {
       <label class="label">Icon</label>
       <IconPicker v-model="icon" :letter="name || defaultName" />
       <VersionPicker v-model:minecraft="minecraft" v-model:loader="loader" v-model:loader-version="loaderVersion" />
+      <div v-if="zipReady && loader !== 'horizon'" class="zip-card" :class="{ on: zipOn }" :style="{ backgroundImage: `url(${zipBanner})` }">
+        <div class="zip-text">
+          <b>{{ zipOn ? "Zip Client applied" : "Want Zip Client?" }}</b>
+          <span>{{ zipOn ? "It installs with Fabric when you press Play." : "It's available now for this version!" }}</span>
+        </div>
+        <button class="btn" :class="{ primary: !zipOn }" @click="applyZip">
+          <img v-if="zipOn" :src="icons.check" class="icon" alt="" />
+          {{ zipOn ? "Applied" : "Apply" }}
+        </button>
+      </div>
       <div v-if="loader !== 'horizon'" class="options">
         <div class="opt">
           <div class="grow">
@@ -378,6 +416,51 @@ onMounted(() => {
 .opt small {
   font-size: calc(11px * var(--text-scale, 1));
   color: var(--text-faint);
+}
+
+.zip-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  height: 140px;
+  margin-top: 8px;
+  padding: 14px;
+  overflow: hidden;
+  border-radius: var(--r-panel);
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+  transition: box-shadow var(--t-fast);
+}
+
+.zip-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.82), rgba(0, 0, 0, 0.1) 75%);
+}
+
+.zip-card.on {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.zip-text b {
+  display: block;
+  color: #fff;
+  font-size: calc(15px * var(--text-scale, 1));
+}
+
+.zip-text span {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.zip-card .btn {
+  flex-shrink: 0;
 }
 
 .body > * {

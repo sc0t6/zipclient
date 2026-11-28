@@ -40,7 +40,8 @@ public final class Canvas {
     }
 
     public void scissor(int x0, int y0, int x1, int y1) {
-        g.enableScissor(x0, y0, x1, y1);
+        float u = lol.zipclient.ui.Draw.ui;
+        g.enableScissor(Math.round(x0 * u), Math.round(y0 * u), Math.round(x1 * u), Math.round(y1 * u));
     }
 
     public void unscissor() {

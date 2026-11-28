@@ -1,5 +1,7 @@
 package lol.zipclient.platform;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.KeyMapping;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -53,5 +55,27 @@ public final class Gfx {
 
     public static long dayTime(Level level) {
         return level.getDayTime();
+    }
+
+    public static Object keyboardKey(int key, int scancode) {
+        return InputConstants.getKey(key, scancode);
+    }
+
+    public static Object mouseKey(int button) {
+        return InputConstants.Type.MOUSE.getOrCreate(button);
+    }
+
+    public static Object unbound() {
+        return InputConstants.UNKNOWN;
+    }
+
+    public static void bind(KeyMapping mapping, Object key) {
+        mapping.setKey((InputConstants.Key) key);
+        KeyMapping.resetMapping();
+        Minecraft.getInstance().options.save();
+    }
+
+    public static boolean motionBlur() {
+        return true;
     }
 }

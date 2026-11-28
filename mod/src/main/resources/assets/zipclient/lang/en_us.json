@@ -1,5 +1,22 @@
 {
   "key.category.zipclient.main": "Zip Client",
   "key.zipclient.menu": "Open Zip menu",
-  "key.zipclient.hud": "Edit HUD layout"
+  "key.zipclient.hud": "Edit HUD layout",
+  "key.zipclient.toggle.fps": "Toggle FPS Counter",
+  "key.zipclient.toggle.ping": "Toggle Ping",
+  "key.zipclient.toggle.coords": "Toggle Coordinates",
+  "key.zipclient.toggle.speed": "Toggle Movement Speed",
+  "key.zipclient.toggle.day": "Toggle Day Counter",
+  "key.zipclient.toggle.time": "Toggle Time",
+  "key.zipclient.toggle.light": "Toggle Light Level",
+  "key.zipclient.toggle.compass": "Toggle Compass",
+  "key.zipclient.toggle.keystrokes": "Toggle Keystrokes",
+  "key.zipclient.toggle.cps": "Toggle CPS",
+  "key.zipclient.toggle.reach": "Toggle Reach Display",
+  "key.zipclient.toggle.scoreboard": "Toggle Scoreboard",
+  "key.zipclient.toggle.bossbar": "Toggle Boss Bar",
+  "key.zipclient.toggle.title": "Toggle Title",
+  "key.zipclient.toggle.chat": "Toggle Chat",
+  "key.zipclient.toggle.motionblur": "Toggle Motion Blur",
+  "key.zipclient.toggle.nametags": "Toggle Nametags"
 }

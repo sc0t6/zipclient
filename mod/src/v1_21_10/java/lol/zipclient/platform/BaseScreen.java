@@ -31,7 +31,7 @@ public abstract class BaseScreen extends Screen {
         return false;
     }
 
-    protected boolean onKey(int key, boolean escape, boolean menuKey) {
+    protected boolean onKey(int key, int scancode, boolean escape, boolean menuKey) {
         return false;
     }
 
@@ -78,7 +78,7 @@ public abstract class BaseScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         KeyMapping key = menuKey();
-        if (onKey(event.key(), event.isEscape(), key != null && key.matches(event))) return true;
+        if (onKey(event.key(), event.scancode(), event.isEscape(), key != null && key.matches(event))) return true;
         return super.keyPressed(event);
     }
 }

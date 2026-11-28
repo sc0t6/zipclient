@@ -226,7 +226,6 @@ async fn open_folder(kind: String) -> Result<()> {
         "logs" => storage::logs_dir(),
         "instances" => storage::instances_root(),
         "game" => storage::game_root(),
-        "zipclient" => zipclient::packages_dir(),
         _ => return Err(Error::msg("Unknown folder")),
     };
     open_in_explorer(&path)

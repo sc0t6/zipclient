@@ -4,13 +4,25 @@
   "version": "${version}",
   "name": "Zip Client",
   "description": "Light HUD modules and a clean menu for Zip. Press Right Shift in game.",
-  "authors": ["krizuvo"],
-  "contact": { "homepage": "https://www.zipclient.lol", "sources": "https://github.com/sc0t6/zipclient" },
+  "authors": [
+    "krizuvo"
+  ],
+  "contact": {
+    "homepage": "https://www.zipclient.lol",
+    "sources": "https://github.com/sc0t6/zipclient"
+  },
   "license": "GPL-3.0-only",
   "icon": "assets/zipclient/icon.png",
   "environment": "client",
-  "entrypoints": { "client": ["lol.zipclient.ZipClient"] },
-  "mixins": ["zipclient.mixins.json"],
+  "entrypoints": {
+    "client": [
+      "lol.zipclient.ZipClient"
+    ]
+  },
+  "mixins": [
+    "zipclient.mixins.json",
+    "zipclient.platform.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.16.0",
     "fabric-api": "*",

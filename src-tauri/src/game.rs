@@ -282,6 +282,12 @@ pub async fn prepare(instance_id: &str, reporter: &Reporter, on_state: &(dyn Fn(
     let natives_dir = storage::versions_dir().join(&instance.version_id).join("natives");
     install::extract_natives(&merged, &natives_dir, &features)?;
     let legacy = install::prepare_legacy_assets(&merged, &game_dir)?;
+    if instance.zip_client && crate::zipclient::status_for(&instance.minecraft, &instance.loader).available && !crate::zipclient::has_fabric_api(&game_dir) {
+        reporter.phase("Adding Fabric API");
+        if let Err(e) = crate::content::install(&instance.id, "modrinth", crate::zipclient::FABRIC_API, None, "mod", reporter).await {
+            diagnostics::error(&format!("Fabric API for Zip Client skipped: {}", e.0));
+        }
+    }
     if let Err(e) = crate::zipclient::apply(&game_dir, instance.zip_client, &instance.minecraft, &instance.loader) {
         diagnostics::error(&format!("Zip Client step skipped: {}", e.0));
     }

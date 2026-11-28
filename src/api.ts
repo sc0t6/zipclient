@@ -306,9 +306,7 @@ export interface UpdateStatus {
 }
 
 export interface ZipClientStatus {
-  installed: boolean;
   available: boolean;
-  version: string | null;
   label: string;
 }
 
@@ -391,7 +389,7 @@ export const api = {
   importInstance: (path: string) => invoke<ImportResult>("instance_import", { path }),
   installModpack: (projectId: string, versionId: string | null) => invoke<ImportResult>("modpack_install", { projectId, versionId }),
   openInstanceFolder: (id: string, sub?: string) => invoke<void>("instance_open_folder", { id, sub: sub ?? null }),
-  openFolder: (kind: "data" | "logs" | "instances" | "game" | "zipclient") => invoke<void>("open_folder", { kind }),
+  openFolder: (kind: "data" | "logs" | "instances" | "game") => invoke<void>("open_folder", { kind }),
   openFile: (path: string) => invoke<void>("open_file", { path }),
   installInstance: (id: string, verify: boolean) => invoke<Instance>("instance_install", { id, verify }),
   launch: (id: string, server: string | null = null) => invoke<void>("game_launch", { id, server }),

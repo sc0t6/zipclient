@@ -1,5 +1,7 @@
 package lol.zipclient.platform;
 
+import lol.zipclient.hud.Hud;
+import lol.zipclient.hud.Module;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -17,5 +19,12 @@ public final class Platform {
 
     public static void hud(String namespace, Consumer<Canvas> render) {
         HudRenderCallback.EVENT.register((g, delta) -> render.accept(Canvas.of(g)));
+    }
+
+    public static InputConstants.Key boundKey(KeyMapping mapping) {
+        return KeyBindingHelper.getBoundKeyOf(mapping);
+    }
+
+    public static void vanilla(Module scoreboard, Module bossbar, Module title, Module chat) {
     }
 }

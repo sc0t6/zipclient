@@ -43,7 +43,7 @@ public class HudEditScreen extends BaseScreen {
         boolean any = false;
         for (int i = 0; i < Modules.ALL.size(); i++) {
             Module m = Modules.ALL.get(i);
-            if (!m.enabled()) continue;
+            if (!m.enabled() || !m.placeable()) continue;
             any = true;
             if (m.text().isEmpty()) m.refresh(minecraft);
             float[] b = Hud.box(m, i, width, height);
@@ -51,7 +51,13 @@ public class HudEditScreen extends BaseScreen {
             boolean hover = mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
             Draw.rect(g, x - 2, y - 2, w + 4, h + 4, 5, m == dragging ? 0x38FFFFFF : hover ? 0x2AFFFFFF : 0x18FFFFFF);
             Draw.outline(g, x - 2, y - 2, w + 4, h + 4, 5, m == dragging || hover ? 0xEEFFFFFF : 0x99FFFFFF);
-            Hud.draw(g, m, i, x, y, w, h);
+            if (Hud.drawn(m)) {
+                Hud.draw(g, m, i, x, y, w, h);
+            } else {
+                Component name = Draw.ui(m.name, Draw.SEMI);
+                Draw.rect(g, x + w / 2f - Draw.width(name) / 2f - 6, y + 3, Draw.width(name) + 12, 14, 7, 0xB0101010);
+                Draw.centered(g, name, x + w / 2f, y + 6, 0xFFFFFFFF, 1f, false);
+            }
         }
         float bw = Math.max(Draw.width(hint) + 24, 230);
         float bx = width / 2f - bw / 2f;
@@ -93,7 +99,7 @@ public class HudEditScreen extends BaseScreen {
         }
         for (int i = Modules.ALL.size() - 1; i >= 0; i--) {
             Module m = Modules.ALL.get(i);
-            if (!m.enabled()) continue;
+            if (!m.enabled() || !m.placeable()) continue;
             float[] b = Hud.box(m, i, width, height);
             if (inside(mx, my, b[0] - 2, b[1] - 2, b[2] + 4, b[3] + 4)) {
                 dragging = m;
@@ -137,11 +143,12 @@ public class HudEditScreen extends BaseScreen {
     protected boolean onScroll(double mx, double my, double sy) {
         for (int i = Modules.ALL.size() - 1; i >= 0; i--) {
             Module m = Modules.ALL.get(i);
-            if (!m.enabled()) continue;
+            if (!m.enabled() || !m.placeable()) continue;
             float[] b = Hud.box(m, i, width, height);
             if (inside(mx, my, b[0] - 2, b[1] - 2, b[2] + 4, b[3] + 4)) {
                 float cx = b[0], cy = b[1];
                 m.config().scale = Math.round(Math.max(0.5f, Math.min(2.5f, m.config().scale + (float) Math.signum(sy) * 0.1f)) * 10) / 10f;
+                Hud.invalidate();
                 if (m.config().x >= 0) {
                     float[] nb = Hud.box(m, i, width, height);
                     Hud.savePosition(m, Math.min(cx, width - nb[2]), Math.min(cy, height - nb[3]), nb[2], nb[3], width, height);

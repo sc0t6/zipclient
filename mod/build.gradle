@@ -25,6 +25,10 @@ base { archivesName = "zipclient" }
 sourceSets {
     main {
         java { srcDir "src/${target.family}/java" }
+        resources {
+            srcDir "src/${target.family}/resources"
+            if (target.shaders) srcDir "src/shaders/${target.shaders}"
+        }
     }
 }
 
@@ -64,5 +68,6 @@ jar {
 tasks.register("dist", Copy) {
     def out = unobf ? tasks.named("jar") : tasks.named("remapJar")
     from(out)
-    into(rootProject.file("dist"))
+    into(rootProject.file("../src-tauri/zipclient"))
+    rename { "${target.minecraft}.jar" }
 }

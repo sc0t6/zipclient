@@ -32,7 +32,10 @@ public final class Draw {
             "..........##.......",
             "..........##......."
     };
+    private static final float[] SHARPNESS = {2, 2.5f, 3, 3.5f, 4, 4.5f, 5, 5.5f, 6, 7, 8};
+    private static final String[] TAGS = {"2", "2p5", "3", "3p5", "4", "4p5", "5", "5p5", "6", "7", "8"};
     public static float alpha = 1f;
+    public static float ui = 1f;
 
     private Draw() {
     }
@@ -41,8 +44,22 @@ public final class Draw {
         return Gfx.texture(ZipClient.ID, "textures/gui/" + name + ".png");
     }
 
-    public static int scale() {
-        return Gfx.guiScale();
+    public static float scale() {
+        return Gfx.guiScale() * ui;
+    }
+
+    public static String variant(String font, float size) {
+        float want = scale() * size;
+        int best = 0;
+        for (int i = 1; i < SHARPNESS.length; i++) {
+            if (Math.abs(SHARPNESS[i] - want) < Math.abs(SHARPNESS[best] - want)) best = i;
+        }
+        return font + "_" + TAGS[best];
+    }
+
+    public static float snap(float v) {
+        float s = scale();
+        return Math.round(v * s) / s;
     }
 
     public static void push(Canvas g) {
@@ -122,7 +139,7 @@ public final class Draw {
     public static void rect(Canvas g, float x, float y, float w, float h, float r, int color) {
         color = fade(color);
         if ((color >>> 24) == 0 || w <= 0 || h <= 0) return;
-        int s = scale();
+        float s = scale();
         int x0 = Math.round(x * s), y0 = Math.round(y * s), x1 = Math.round((x + w) * s), y1 = Math.round((y + h) * s);
         int rr = Math.min(Math.round(r * s), Math.min(x1 - x0, y1 - y0) / 2);
         real(g);
@@ -140,7 +157,7 @@ public final class Draw {
     public static void outline(Canvas g, float x, float y, float w, float h, float r, int color) {
         color = fade(color);
         if ((color >>> 24) == 0 || w <= 0 || h <= 0) return;
-        int s = scale();
+        float s = scale();
         int x0 = Math.round(x * s), y0 = Math.round(y * s), x1 = Math.round((x + w) * s), y1 = Math.round((y + h) * s);
         int rr = Math.max(1, Math.min(Math.round(r * s), Math.min(x1 - x0, y1 - y0) / 2));
         real(g);
@@ -155,7 +172,7 @@ public final class Draw {
     public static void topLight(Canvas g, float x, float y, float w, float r, int color) {
         color = fade(color);
         if ((color >>> 24) == 0) return;
-        int s = scale();
+        float s = scale();
         int x0 = Math.round((x + r * 0.8f) * s), x1 = Math.round((x + w - r * 0.8f) * s), y0 = Math.round(y * s);
         if (x1 <= x0) return;
         real(g);
@@ -186,7 +203,7 @@ public final class Draw {
     public static void sheen(Canvas g, float x, float y, float w, float h, float r, int color) {
         color = fade(color);
         if ((color >>> 24) == 0) return;
-        int s = scale();
+        float s = scale();
         int x0 = Math.round(x * s), y0 = Math.round(y * s), x1 = Math.round((x + w) * s), y1 = Math.round((y + h) * s);
         int rr = Math.min(Math.round(r * s), (x1 - x0) / 2);
         if (y1 - y0 <= rr) return;
@@ -209,12 +226,20 @@ public final class Draw {
     }
 
     public static Component text(String s, String font) {
-        if (!ZipClient.config().zipFont && BODY.equals(font)) return Component.literal(s);
-        return Gfx.text(s, ZipClient.ID, font);
+        return text(s, font, 1f);
+    }
+
+    public static Component text(String s, String font, float size) {
+        if (!ZipClient.config().zipFont) return Component.literal(s);
+        return Gfx.text(s, ZipClient.ID, variant(font, size));
     }
 
     public static Component ui(String s, String font) {
-        return Gfx.text(s, ZipClient.ID, font);
+        return ui(s, font, 1f);
+    }
+
+    public static Component ui(String s, String font, float size) {
+        return Gfx.text(s, ZipClient.ID, variant(font, size));
     }
 
     public static int width(Component c) {
@@ -224,6 +249,8 @@ public final class Draw {
     public static void string(Canvas g, Component c, float x, float y, int color, float size, boolean shadow) {
         color = fade(color);
         if ((color >>> 24) < 8) return;
+        x = snap(x);
+        y = snap(y);
         if (size == 1f && x == (int) x && y == (int) y) {
             g.text(c, (int) x, (int) y, color, shadow);
             return;
@@ -237,6 +264,8 @@ public final class Draw {
     public static void sequence(Canvas g, FormattedCharSequence c, float x, float y, int color, float size) {
         color = fade(color);
         if ((color >>> 24) < 8) return;
+        x = snap(x);
+        y = snap(y);
         push(g);
         move(g, x, y, size);
         g.text(c, 0, 0, color, false);
@@ -255,7 +284,7 @@ public final class Draw {
     }
 
     public static void face(Canvas g, float x, float y, float size) {
-        int s = scale();
+        float s = scale();
         real(g);
         g.face(Math.round(x * s), Math.round(y * s), Math.round(size * s));
         pop(g);
@@ -264,7 +293,7 @@ public final class Draw {
     public static void icon(Canvas g, Object tex, float x, float y, float size, int color) {
         color = fade(color);
         if ((color >>> 24) == 0) return;
-        int s = scale();
+        float s = scale();
         int px = Math.round(size * s);
         real(g);
         g.blit(tex, Math.round(x * s), Math.round(y * s), 0, 0, px, px, 64, 64, 64, 64, color);
@@ -277,7 +306,7 @@ public final class Draw {
 
     public static void logo(Canvas g, float x, float y, float pixel, int color) {
         color = fade(color);
-        int s = scale();
+        float s = scale();
         int p = Math.max(1, Math.round(pixel * s));
         int ox = Math.round(x * s), oy = Math.round(y * s);
         real(g);

@@ -1,6 +1,9 @@
 package lol.zipclient;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import lol.zipclient.hud.Hud;
+import lol.zipclient.hud.Module;
+import lol.zipclient.hud.Modules;
 import lol.zipclient.platform.Gfx;
 import lol.zipclient.platform.Platform;
 import lol.zipclient.ui.HudEditScreen;
@@ -11,7 +14,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import com.mojang.blaze3d.platform.InputConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +37,9 @@ public class ZipClient implements ClientModInitializer {
         config();
         menuKey = Platform.key(ID, "key.zipclient.menu", InputConstants.KEY_RSHIFT);
         hudKey = Platform.key(ID, "key.zipclient.hud", -1);
+        for (Module m : Modules.ALL) m.key = Platform.key(ID, "key.zipclient.toggle." + m.id, -1);
         Platform.hud(ID, Hud::render);
+        Platform.vanilla(Modules.SCOREBOARD, Modules.BOSSBAR, Modules.TITLE, Modules.CHAT);
         ClientTickEvents.END_CLIENT_TICK.register(ZipClient::tick);
         ClientPlayConnectionEvents.JOIN.register((handler, sender, mc) -> joined = System.currentTimeMillis());
     }
@@ -48,5 +52,14 @@ public class ZipClient implements ClientModInitializer {
         while (hudKey.consumeClick()) {
             if (Gfx.screen() == null) Gfx.open(new HudEditScreen(null));
         }
+        boolean changed = false;
+        for (Module m : Modules.ALL) {
+            while (m.key.consumeClick()) {
+                if (Gfx.screen() != null || !m.available()) continue;
+                m.setEnabled(!m.enabled());
+                changed = true;
+            }
+        }
+        if (changed) config().save();
     }
 }

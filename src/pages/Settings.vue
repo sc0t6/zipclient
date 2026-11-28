@@ -407,7 +407,6 @@ onMounted(() => {
               <button class="btn" @click="api.openFolder('data')">Data</button>
               <button class="btn" @click="api.openFolder('logs')">Logs</button>
               <button class="btn" @click="api.openFolder('game')">Game files</button>
-              <button class="btn" @click="api.openFolder('zipclient')">Zip Client</button>
             </div>
           </div>
           <div class="opt">
@@ -436,7 +435,7 @@ onMounted(() => {
           <div class="opt col"><b>Data folder</b><span class="path selectable">{{ app.info?.dataDir }}</span></div>
           <div class="opt"><b>Microsoft sign-in</b><span>{{ app.info?.msConfigured ? "Configured" : "Not configured" }}</span></div>
           <div class="opt"><b>CurseForge</b><span>{{ app.info?.curseforgeConfigured ? "Configured" : "Not configured" }}</span></div>
-          <div class="opt"><b>Zip Client</b><span>Coming soon</span></div>
+          <div class="opt"><b>Zip Client</b><span>Fabric 1.21.1 to 26.3</span></div>
           <div class="opt col"><b>Privacy</b><span class="path">Zip collects no telemetry, analytics or usage data. It only contacts the services needed for what you do: Mojang and Microsoft for the game and sign-in, Modrinth and CurseForge for content, Adoptium for Java, GitHub for Horizon and updates.</span></div>
           <div class="opt col">
             <b>Legal</b>
