@@ -271,6 +271,12 @@ export interface UpdateInfo {
   versionId: string;
 }
 
+export interface InstallOutcome {
+  installed: string[];
+  skipped: string[];
+  warnings: string[];
+}
+
 export interface SkinEntry {
   id: string;
   name: string;
@@ -422,13 +428,13 @@ export const api = {
   setUiBackground: (path: string) => invoke<string>("ui_background_set", { path }),
   clearUiBackground: () => invoke<void>("ui_background_clear"),
   installContent: (instanceId: string, source: string, projectId: string, versionId: string | null, kind: ContentKind) =>
-    invoke<{ installed: string[]; skipped: string[] }>("content_install", { instanceId, source, projectId, versionId, kind }),
+    invoke<InstallOutcome>("content_install", { instanceId, source, projectId, versionId, kind }),
   listContent: (instanceId: string, kind: ContentKind, identify: boolean) => invoke<InstalledFile[]>("content_list", { instanceId, kind, identify }),
   toggleContent: (instanceId: string, path: string, enabled: boolean) => invoke<string>("content_toggle", { instanceId, path, enabled }),
   removeContent: (instanceId: string, path: string) => invoke<void>("content_remove", { instanceId, path }),
   importContent: (instanceId: string, kind: ContentKind, paths: string[]) => invoke<string[]>("content_import", { instanceId, kind, paths }),
   contentUpdates: (instanceId: string, kind: ContentKind) => invoke<UpdateInfo[]>("content_updates", { instanceId, kind }),
-  updateContent: (instanceId: string, path: string, versionId: string) => invoke<string[]>("content_update", { instanceId, path, versionId }),
+  updateContent: (instanceId: string, path: string, versionId: string) => invoke<InstallOutcome>("content_update", { instanceId, path, versionId }),
   skins: () => invoke<{ skins: SkinEntry[]; selected: Record<string, string> }>("skins_library"),
   importSkin: (path: string, name: string, variant: string) => invoke<SkinEntry>("skin_import", { path, name, variant }),
   removeSkin: (id: string) => invoke<void>("skin_remove", { id }),

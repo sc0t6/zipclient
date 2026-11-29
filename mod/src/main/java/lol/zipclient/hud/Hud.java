@@ -40,6 +40,7 @@ public final class Hud {
         float s = Draw.scale();
         if (s != lastScale) {
             lastScale = s;
+            Draw.clearCaches();
             invalidate();
         }
         drawAll(g, mc);

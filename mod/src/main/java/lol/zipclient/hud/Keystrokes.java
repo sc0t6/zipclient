@@ -12,6 +12,8 @@ final class Keystrokes extends Module {
     private static final float KEY = 22;
     private static final float GAP = 2;
     private final float[] fade = new float[7];
+    private final java.util.Map<String, String> names = new java.util.HashMap<>();
+    private final String[] cps = new String[64];
     private long last;
 
     Keystrokes() {
@@ -63,8 +65,8 @@ final class Keystrokes extends Module {
         if (flag("mouse")) {
             float half = (full - gp) / 2f;
             boolean cps = flag("cps");
-            key(g, x, row, half, k, "LMB", cps ? Tracker.leftCps() + " CPS" : null, fade[4], sc);
-            key(g, x + half + gp, row, half, k, "RMB", cps ? Tracker.rightCps() + " CPS" : null, fade[5], sc);
+            key(g, x, row, half, k, "LMB", cps ? cps(Tracker.leftCps()) : null, fade[4], sc);
+            key(g, x + half + gp, row, half, k, "RMB", cps ? cps(Tracker.rightCps()) : null, fade[5], sc);
             row += k + gp;
         }
         if (flag("space")) {
@@ -76,8 +78,16 @@ final class Keystrokes extends Module {
     }
 
     private String name(KeyMapping mapping) {
-        String s = mapping.getTranslatedKeyMessage().getString();
-        return s.length() > 3 ? s.substring(0, 3) : s;
+        return names.computeIfAbsent(mapping.saveString(), k -> {
+            String s = mapping.getTranslatedKeyMessage().getString();
+            return s.length() > 3 ? s.substring(0, 3) : s;
+        });
+    }
+
+    private String cps(int n) {
+        if (n < 0 || n >= cps.length) return n + " CPS";
+        if (cps[n] == null) cps[n] = n + " CPS";
+        return cps[n];
     }
 
     private void key(Canvas g, float x, float y, float w, float h, String label, String sub, float pressed, float sc) {

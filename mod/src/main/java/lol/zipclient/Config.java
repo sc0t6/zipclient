@@ -22,6 +22,7 @@ public final class Config {
     public boolean zipFont = true;
     public boolean textShadow = true;
     public float uiScale = 1f;
+    public boolean fastRender = true;
     public Map<String, ModuleConfig> modules = new LinkedHashMap<>();
     public Map<String, String> boostBackup;
 

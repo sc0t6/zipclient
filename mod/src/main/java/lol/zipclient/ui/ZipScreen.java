@@ -25,6 +25,7 @@ public class ZipScreen extends BaseScreen {
     private static final String[] TITLES = {"Home", "Modules", "Settings"};
     private static final Object[] ICONS = {Draw.ICON_HOME, Draw.ICON_MODULES, Draw.ICON_SETTINGS};
     private static final float[] UI_SCALES = {0.8f, 0.9f, 1f, 1.15f, 1.3f};
+    private static final boolean FAST_RENDER = exists("com.mojang.renderpearl.backend.opengl.GlDevice");
     private static final String[] UI_NAMES = {"80%", "90%", "100%", "115%", "130%"};
     private static final Module.Category[] FILTERS = {null, Module.Category.INFO, Module.Category.PVP, Module.Category.GAME, Module.Category.VISUAL};
     private static int lastPage = 1;
@@ -530,7 +531,23 @@ public class ZipScreen extends BaseScreen {
         String mods = found.isEmpty() ? "No optimization mods found. Sodium and Lithium help the most." : "Working with " + String.join(", ", found) + ".";
         lines(g, mods, Draw.SMALL, x + 12, yy + rowH + 2, w - 24, t.muted(), 2, 1f);
         yy += perfH;
+        if (FAST_RENDER) {
+            yy += 8;
+            card(g, t, x, yy, w, rowH, null, false);
+            rowLabel(g, t, x, yy, w, 0, "Fast rendering", "Skips extra GPU work each frame. Restart to fully apply.");
+            toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.fastRender, "s-fast", () -> c.fastRender = !c.fastRender);
+            yy += rowH;
+        }
         return yy - y;
+    }
+
+    private static boolean exists(String name) {
+        try {
+            Class.forName(name, false, ZipScreen.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 
     private float section(Canvas g, Theme t, float x, float y, String name) {

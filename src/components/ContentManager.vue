@@ -204,28 +204,34 @@ function updateFor(file: InstalledFile) {
   return updates.value[file.path.replace(/\.disabled$/, "")];
 }
 
-async function applyUpdate(file: InstalledFile) {
+async function applyUpdate(file: InstalledFile, quiet = false) {
   const info = updateFor(file);
-  if (!info) return;
+  if (!info) return false;
   busy[file.path] = true;
   try {
-    const changed = await api.updateContent(props.instance.id, file.path, info.versionId);
-    const also = changed.filter((name) => name !== file.title);
-    notify.success("Updated", `${file.title} → ${info.latest}${also.length ? `. Also updated ${also.join(", ")} so they keep working together.` : ""}`);
+    const result = await api.updateContent(props.instance.id, file.path, info.versionId);
+    if (!quiet) {
+      notify.success("Updated", `${file.title} → ${info.latest}`);
+      if (result.warnings.length) notify.warn("Check your other mods", result.warnings.join("\n"));
+    }
     await load(false);
     const keep = new Set(files.value.map((f) => f.path.replace(/\.disabled$/, "")));
     updates.value = Object.fromEntries(Object.entries(updates.value).filter(([path]) => keep.has(path) && path !== file.path.replace(/\.disabled$/, "")));
+    return true;
   } catch (e) {
-    notify.error("Update failed", errorText(e));
+    notify.error(`Could not update ${file.title}`, errorText(e));
+    return false;
   } finally {
     busy[file.path] = false;
   }
 }
 
 async function updateAll() {
+  let done = 0;
   for (const file of files.value.filter((f) => updateFor(f))) {
-    if (files.value.some((f) => f.path === file.path)) await applyUpdate(file);
+    if (await applyUpdate(file, true)) done++;
   }
+  if (done) notify.success("Updated", `${done} ${done === 1 ? label.value.one : label.value.many.toLowerCase()}`);
 }
 
 async function search(reset = true) {
@@ -273,6 +279,7 @@ async function install(hit: SearchHit) {
     delete chosenVersion[hit.id];
     notify.success(`${label.value.one[0].toUpperCase()}${label.value.one.slice(1)} installed`, `${hit.title}${extra}`);
     if (result.skipped.length) notify.warn("Some files were skipped", result.skipped.join("\n"));
+    if (result.warnings.length) notify.warn("Check your other mods", result.warnings.join("\n"));
     await load(false);
   } catch (e) {
     notify.error(`Could not install ${hit.title}`, errorText(e));
