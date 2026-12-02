@@ -122,6 +122,7 @@ fn curseforge_class(kind: &str) -> u32 {
         "resourcepack" => 12,
         "shader" => 6552,
         "modpack" => 4471,
+        "datapack" => 6945,
         _ => 6,
     }
 }
@@ -327,9 +328,10 @@ pub async fn categories(source: &str, kind: &str) -> Result<Vec<Category>> {
             .unwrap_or_default());
     }
     let all: Vec<serde_json::Value> = net::get_json_cached(&format!("{MODRINTH}/tag/category"), "modrinth-categories", 24 * 3600).await?;
+    let tag = if kind == "datapack" { "mod" } else { kind };
     let mut out: Vec<Category> = all
         .iter()
-        .filter(|c| c["project_type"].as_str() == Some(kind) && c["header"].as_str() == Some("categories"))
+        .filter(|c| c["project_type"].as_str() == Some(tag) && c["header"].as_str() == Some("categories"))
         .filter_map(|c| c["name"].as_str().map(|n| Category { id: n.into(), name: capitalize(n) }))
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -481,7 +483,9 @@ pub async fn versions(source: &str, project_id: &str, kind: &str, minecraft: &st
     if !minecraft.is_empty() {
         params.push(("game_versions", serde_json::to_string(&[minecraft])?));
     }
-    if kind == "mod" && loader != "vanilla" && !loader.is_empty() {
+    if kind == "datapack" {
+        params.push(("loaders", serde_json::to_string(&["datapack"])?));
+    } else if kind == "mod" && loader != "vanilla" && !loader.is_empty() {
         params.push(("loaders", serde_json::to_string(&[loader])?));
     }
     let body: Vec<serde_json::Value> = net::client()
@@ -628,9 +632,109 @@ fn installed_projects(game_dir: &Path) -> HashSet<String> {
     load_index(game_dir)
         .files
         .iter()
-        .filter(|(path, _)| game_dir.join(path).exists() || game_dir.join(format!("{path}.disabled")).exists())
+        .filter(|(path, _)| !path.starts_with("saves/") && (game_dir.join(path).exists() || game_dir.join(format!("{path}.disabled")).exists()))
         .map(|(_, e)| e.project_id.clone())
         .collect()
+}
+
+fn datapack_folder(world: &str) -> Result<String> {
+    if world.is_empty() || world.contains(['/', '\\', ':']) || world.contains("..") {
+        return Err(Error::msg("Invalid world"));
+    }
+    Ok(format!("saves/{world}/datapacks/"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatapackSource {
+    pub file: String,
+    pub source: String,
+    pub project_id: String,
+    pub version_id: String,
+    pub title: String,
+    pub icon_url: String,
+    pub version: String,
+}
+
+pub fn datapack_sources(instance_id: &str, world: &str) -> Result<Vec<DatapackSource>> {
+    let game_dir = instances::game_dir(&instances::get(instance_id)?)?;
+    let folder = datapack_folder(world)?;
+    Ok(load_index(&game_dir)
+        .files
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(&folder) && game_dir.join(path).is_file())
+        .map(|(path, e)| DatapackSource {
+            file: path[folder.len()..].to_string(),
+            source: e.source,
+            project_id: e.project_id,
+            version_id: e.version_id,
+            title: e.title,
+            icon_url: e.icon_url,
+            version: e.version_number,
+        })
+        .collect())
+}
+
+pub async fn install_datapack(instance_id: &str, world: &str, source: &str, project_id: &str, version_id: Option<String>, reporter: &Reporter) -> Result<String> {
+    let instance = instances::get(instance_id)?;
+    let game_dir = instances::game_dir(&instance)?;
+    let folder = datapack_folder(world)?;
+    if !game_dir.join("saves").join(world).join("level.dat").is_file() {
+        return Err(Error::msg("That world was not found"));
+    }
+    let list = versions(source, project_id, "datapack", &instance.minecraft, "").await?;
+    let chosen = match version_id.filter(|v| !v.is_empty()) {
+        Some(v) => list.into_iter().find(|x| x.id == v).ok_or_else(|| Error::msg("That version is not available"))?,
+        None => {
+            let stable = list.iter().position(|v| v.channel == "release").unwrap_or(0);
+            list.into_iter().nth(stable).ok_or_else(|| Error::msg(format!("No datapack version for Minecraft {}", instance.minecraft)))?
+        }
+    };
+    if chosen.url.is_empty() {
+        return Err(Error::msg("The author turned off downloads in other apps. Open its page to get it."));
+    }
+    let name = Path::new(&chosen.file_name).file_name().map(|f| f.to_string_lossy().to_string()).ok_or_else(|| Error::msg("Invalid file name"))?;
+    if !name.to_ascii_lowercase().ends_with(".zip") {
+        return Err(Error::msg(format!("{name} is not a datapack zip")));
+    }
+    let relative = format!("{folder}{name}");
+    let target = storage::safe_join(&game_dir, &relative)?;
+    reporter.phase(&format!("Downloading {name}"));
+    net::download_all(
+        vec![DownloadItem::new(chosen.url.clone(), target.clone(), (!chosen.sha1.is_empty()).then(|| chosen.sha1.clone()), (chosen.size > 0).then_some(chosen.size))],
+        reporter.progress(),
+        true,
+    )
+    .await?;
+    let valid = std::fs::File::open(&target).ok().and_then(|f| zip::ZipArchive::new(f).ok()).is_some_and(|mut a| a.by_name("pack.mcmeta").is_ok());
+    if !valid {
+        let _ = std::fs::remove_file(&target);
+        return Err(Error::msg(format!("{name} has no pack.mcmeta at the top, so it cannot be added as a datapack. Open its page to install it by hand.")));
+    }
+    let mut index = load_index(&game_dir);
+    let old: Vec<String> = index.files.iter().filter(|(p, e)| p.starts_with(&folder) && e.project_id == project_id && **p != relative).map(|(p, _)| p.clone()).collect();
+    for p in old {
+        let _ = std::fs::remove_file(game_dir.join(&p));
+        index.files.remove(&p);
+    }
+    let (title, icon) = project_meta(source, project_id).await;
+    let title = if title.is_empty() { name } else { title };
+    index.files.insert(
+        relative,
+        IndexEntry {
+            source: source.into(),
+            project_id: project_id.into(),
+            version_id: chosen.id,
+            title: title.clone(),
+            icon_url: icon,
+            version_number: chosen.version_number,
+            sha1: chosen.sha1,
+            size: chosen.size,
+            local_checked: false,
+        },
+    );
+    save_index(&game_dir, &index)?;
+    Ok(title)
 }
 
 pub async fn install(

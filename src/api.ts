@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Loader = "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" | "horizon";
-export type ContentKind = "mod" | "resourcepack" | "shader" | "modpack";
+export type ContentKind = "mod" | "resourcepack" | "shader" | "modpack" | "datapack";
 
 export interface Settings {
   schema: number;
@@ -87,6 +87,16 @@ export interface Datapack {
   name: string;
   size: number;
   folder: boolean;
+}
+
+export interface DatapackSource {
+  file: string;
+  source: string;
+  projectId: string;
+  versionId: string;
+  title: string;
+  iconUrl: string;
+  version: string;
 }
 
 export interface Cape {
@@ -450,6 +460,9 @@ export const api = {
   datapacks: (id: string, world: string) => invoke<Datapack[]>("datapacks_list", { id, world }),
   importDatapacks: (id: string, world: string, paths: string[]) => invoke<number>("datapack_import", { id, world, paths }),
   removeDatapack: (id: string, world: string, name: string) => invoke<void>("datapack_remove", { id, world, name }),
+  installDatapack: (id: string, world: string, source: string, projectId: string, versionId: string | null) =>
+    invoke<string>("datapack_install", { id, world, source, projectId, versionId }),
+  datapackSources: (id: string, world: string) => invoke<DatapackSource[]>("datapack_sources", { id, world }),
   capes: (accountId: string) => invoke<Cape[]>("account_capes", { accountId }),
   setCape: (accountId: string, capeId: string | null) => invoke<Account[]>("account_set_cape", { accountId, capeId }),
   news: (source: "zip" | "minecraft") => invoke<NewsItem[]>("news_list", { source }),

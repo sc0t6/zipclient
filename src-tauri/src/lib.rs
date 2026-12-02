@@ -505,6 +505,19 @@ async fn datapack_remove(id: String, world: String, name: String) -> Result<()> 
 }
 
 #[tauri::command]
+async fn datapack_install(app: AppHandle, id: String, world: String, source: String, project_id: String, version_id: Option<String>) -> Result<String> {
+    let reporter = Reporter::new(&app, format!("datapack:{project_id}"));
+    let result = content::install_datapack(&id, &world, &source, &project_id, version_id, &reporter).await;
+    reporter.phase("");
+    result
+}
+
+#[tauri::command]
+async fn datapack_sources(id: String, world: String) -> Result<Vec<content::DatapackSource>> {
+    blocking(move || content::datapack_sources(&id, &world)).await
+}
+
+#[tauri::command]
 async fn account_capes(account_id: String) -> Result<Vec<files::Cape>> {
     files::capes(&account_id).await
 }
@@ -735,6 +748,8 @@ pub fn run() {
             datapacks_list,
             datapack_import,
             datapack_remove,
+            datapack_install,
+            datapack_sources,
             account_capes,
             account_set_cape,
             news_list,
