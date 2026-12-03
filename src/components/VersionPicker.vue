@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import Dropdown, { type Option } from "./Dropdown.vue";
 import { api, errorText, loaderNames, type Loader, type LoaderVersion } from "../api";
+import { loaderIcons } from "../brand";
 import { useApp } from "../stores/app";
 
 const props = defineProps<{ minecraft: string; loader: Loader; loaderVersion: string }>();
@@ -13,7 +14,8 @@ const loaderList = ref<LoaderVersion[]>([]);
 const supported = ref<Record<string, Set<string>>>({});
 const loadingLoader = ref(false);
 const loaderError = ref("");
-const loaders: Loader[] = ["vanilla", "fabric", "forge", "neoforge", "quilt", "horizon"];
+const loaders: Loader[] = ["vanilla", "fabric", "forge", "neoforge", "quilt", "liteloader", "horizon"];
+const legacyFabric = computed(() => props.loader === "fabric" && /^1\.(\d|1[0-3])(\.|$)/.test(props.minecraft));
 
 const versionOptions = computed<Option[]>(() => {
   const list = app.versions?.versions ?? [];
@@ -91,8 +93,13 @@ onMounted(() => {
     <Dropdown :model-value="minecraft" :options="versionOptions" searchable placeholder="Choose a version" @update:model-value="emit('update:minecraft', $event)" />
     <label class="label">Mod loader</label>
     <div class="segments">
-      <button v-for="l in loaders" :key="l" class="seg" :class="{ on: loader === l, rust: l === 'horizon' }" @click="emit('update:loader', l)">{{ l === "horizon" ? "Horizon (Rust)" : loaderNames[l] }}</button>
+      <button v-for="l in loaders" :key="l" class="seg" :class="{ on: loader === l, rust: l === 'horizon' }" @click="emit('update:loader', l)">
+        <img :src="loaderIcons[l]" class="seg-icon" alt="" />
+        {{ l === "horizon" ? "Horizon (Rust)" : loaderNames[l] }}
+      </button>
     </div>
+    <p v-if="legacyFabric" class="note">Minecraft {{ minecraft }} uses Legacy Fabric, the community port of Fabric for 1.13.2 and older. Legacy Fabric mods show up in Mods.</p>
+    <p v-if="loader === 'liteloader'" class="note">LiteLoader runs on its own here, for Minecraft 1.5.2 to 1.12.2.</p>
     <p v-if="loader === 'horizon'" class="note">Horizon is Minecraft {{ minecraft }} rewritten in Rust (unofficial, open source). It runs natively without Java and uses your Minecraft files. Java mods do not run on it; Horizon mods do.</p>
     <template v-if="loader !== 'vanilla'">
       <label class="label">{{ loaderNames[loader] }} version</label>
@@ -150,12 +157,24 @@ onMounted(() => {
   background: var(--panel);
   padding: 3px;
   border-radius: var(--r-row);
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+}
+
+.seg-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .seg {
-  flex: 1;
+  flex: 1 0 auto;
+  min-width: 84px;
   height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
   border-radius: var(--r-chip);
   font-size: calc(12px * var(--text-scale, 1));
   color: var(--text-dim);

@@ -1,71 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import ContentBrowser from "./ContentBrowser.vue";
 import Dropdown from "./Dropdown.vue";
 import Modal from "./Modal.vue";
-import ModItem from "./ModItem.vue";
-import ModDetails from "./ModDetails.vue";
-import VirtualList from "./VirtualList.vue";
-import type { MenuItem } from "./KebabMenu.vue";
-import { api, errorText, formatCount, type ContentVersion, type Datapack, type DatapackSource, type Instance, type SearchHit, type World } from "../api";
-import { useApp } from "../stores/app";
+import { api, errorText, type ContentVersion, type Datapack, type DatapackSource, type Instance, type SearchHit, type World } from "../api";
 import { useNotify } from "../stores/notify";
-import { useSettings } from "../stores/settings";
 
 const props = defineProps<{ instance: Instance }>();
 const world = defineModel<string>("world", { default: "" });
-const app = useApp();
 const notify = useNotify();
-const settings = useSettings();
 const worlds = ref<World[]>([]);
 const packs = ref<Datapack[]>([]);
 const sources = ref<DatapackSource[]>([]);
 const loaded = ref(false);
 const removing = ref<Datapack | null>(null);
 const mode = ref<"installed" | "browse">("installed");
-
-const query = ref("");
-const category = ref("");
-const sort = ref("relevance");
-const source = ref(settings.ui.sources.modrinth || !app.info?.curseforgeConfigured ? "modrinth" : "curseforge");
-const hits = ref<SearchHit[]>([]);
-const total = ref(0);
-const searching = ref(false);
-const categories = ref<{ id: string; name: string }[]>([]);
 const busy = reactive<Record<string, boolean>>({});
-const chosen = reactive<Record<string, ContentVersion>>({});
-const versionFor = ref<SearchHit | null>(null);
-const versionList = ref<ContentVersion[]>([]);
-const versionLoading = ref(false);
-const detail = ref<SearchHit | null>(null);
-let searchTimer = 0;
-let searchToken = 0;
 
 const options = computed(() => worlds.value.map((w) => ({ value: w.folder, label: w.name })));
 const worldName = computed(() => worlds.value.find((w) => w.folder === world.value)?.name ?? world.value);
 const byFile = computed(() => new Map(sources.value.map((s) => [s.file, s])));
-const byProject = computed(() => new Map(sources.value.map((s) => [s.projectId, s])));
-const rowHeight = computed(() => (settings.ui.mods.compact ? 64 : 84));
-const sourceOptions = computed(() => [
-  ...(settings.ui.sources.modrinth ? [{ value: "modrinth", label: "Modrinth" }] : []),
-  ...(settings.ui.sources.curseforge ? [{ value: "curseforge", label: "CurseForge", disabled: !app.info?.curseforgeConfigured, hint: app.info?.curseforgeConfigured ? "" : "Unavailable" }] : []),
-]);
-const sortOptions = [
-  { value: "relevance", label: "Relevance" },
-  { value: "downloads", label: "Downloads" },
-  { value: "updated", label: "Updated" },
-  { value: "newest", label: "Newest" },
-];
-const categoryOptions = computed(() => [{ value: "", label: "All categories" }, ...categories.value.map((c) => ({ value: c.id, label: c.name }))]);
-
-watch(
-  sourceOptions,
-  (list) => {
-    if (!list.some((o) => o.value === source.value)) source.value = list[0]?.value ?? "modrinth";
-  },
-  { immediate: true },
-);
+const installed = computed(() => new Map(sources.value.map((s) => [s.projectId, { versionId: s.versionId, version: s.version }])));
 
 async function loadPacks() {
   if (!world.value) return;
@@ -100,6 +56,19 @@ async function remove() {
   loadPacks();
 }
 
+async function install(hit: SearchHit, version: ContentVersion | null) {
+  busy[hit.id] = true;
+  try {
+    const title = await api.installDatapack(props.instance.id, world.value, hit.source, hit.id, version?.id ?? null);
+    notify.success("Datapack added", `${title} is in ${worldName.value}. It loads the next time you open the world.`);
+    await loadPacks();
+  } catch (e) {
+    notify.error(`Could not add ${hit.title}`, errorText(e));
+  } finally {
+    busy[hit.id] = false;
+  }
+}
+
 function subline(p: Datapack) {
   const version = byFile.value.get(p.name)?.version ?? "";
   return version && version !== p.name ? `${version} · ${p.name}` : p.name;
@@ -110,117 +79,7 @@ function size(p: Datapack) {
   return p.size > 1048576 ? `${(p.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(p.size / 1024))} KB`;
 }
 
-async function search(reset = true) {
-  const token = ++searchToken;
-  searching.value = true;
-  try {
-    const result = await api.search({
-      source: source.value,
-      kind: "datapack",
-      query: query.value,
-      minecraft: props.instance.minecraft,
-      loader: props.instance.loader,
-      category: category.value,
-      sort: sort.value,
-      offset: reset ? 0 : hits.value.length,
-      limit: 20,
-    });
-    if (token !== searchToken) return;
-    hits.value = reset ? result.hits : [...hits.value, ...result.hits.filter((h) => !hits.value.some((x) => x.id === h.id))];
-    total.value = result.total;
-  } catch (e) {
-    if (token === searchToken) notify.error("Search failed", errorText(e));
-  } finally {
-    if (token === searchToken) searching.value = false;
-  }
-}
-
-function more() {
-  if (!searching.value && hits.value.length < total.value) search(false);
-}
-
-async function loadCategories() {
-  try {
-    categories.value = await api.categories(source.value, "datapack");
-  } catch {
-    categories.value = [];
-  }
-  if (!categories.value.some((c) => c.id === category.value)) category.value = "";
-}
-
-async function install(hit: SearchHit) {
-  busy[hit.id] = true;
-  try {
-    const title = await api.installDatapack(props.instance.id, world.value, hit.source, hit.id, chosen[hit.id]?.id ?? null);
-    delete chosen[hit.id];
-    notify.success("Datapack added", `${title} is in ${worldName.value}. It loads the next time you open the world.`);
-    await loadPacks();
-  } catch (e) {
-    notify.error(`Could not add ${hit.title}`, errorText(e));
-  } finally {
-    busy[hit.id] = false;
-  }
-}
-
-async function chooseVersion(hit: SearchHit) {
-  versionFor.value = hit;
-  versionList.value = [];
-  versionLoading.value = true;
-  try {
-    versionList.value = await api.contentVersions(hit.source, hit.id, "datapack", props.instance.minecraft, props.instance.loader);
-  } catch (e) {
-    notify.error("Could not load versions", errorText(e));
-  } finally {
-    versionLoading.value = false;
-  }
-}
-
-function pickVersion(v: ContentVersion) {
-  if (versionFor.value) chosen[versionFor.value.id] = v;
-  versionFor.value = null;
-}
-
-function isInstalled(hit: SearchHit) {
-  const s = byProject.value.get(hit.id);
-  return !!s && (!chosen[hit.id] || chosen[hit.id].id === s.versionId);
-}
-
-function versionLabel(hit: SearchHit) {
-  if (chosen[hit.id]) return `v${chosen[hit.id].versionNumber}`;
-  const s = byProject.value.get(hit.id);
-  return s ? `✓ ${s.version || "Ver"}` : "+ Ver";
-}
-
-function installLabel(hit: SearchHit) {
-  return byProject.value.has(hit.id) ? "Switch" : "+ Add";
-}
-
-function projectUrl(hit: SearchHit) {
-  return hit.source === "curseforge" ? `https://www.curseforge.com/minecraft/data-packs/${hit.slug}` : `https://modrinth.com/datapack/${hit.slug}`;
-}
-
-function hitMenu(hit: SearchHit): MenuItem[] {
-  return [
-    { label: "Open page", run: () => openUrl(projectUrl(hit)) },
-    { label: "Copy link", run: () => navigator.clipboard.writeText(projectUrl(hit)).catch(() => {}) },
-  ];
-}
-
 watch(world, loadPacks);
-
-watch([query, category, sort, source], () => {
-  window.clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => search(true), 300);
-});
-
-watch(source, loadCategories);
-
-watch(mode, (m) => {
-  if (m === "browse" && !hits.value.length) {
-    search(true);
-    loadCategories();
-  }
-});
 
 onMounted(async () => {
   try {
@@ -263,47 +122,13 @@ onMounted(async () => {
       <div v-else-if="loaded" class="empty">This world has no datapacks. Browse Modrinth and CurseForge, or add a .zip.</div>
     </template>
 
-    <template v-else-if="worlds.length">
-      <div class="toolbar">
-        <button class="btn" @click="mode = 'installed'">‹ Installed</button>
-        <input v-model="query" class="field pill grow" placeholder="Search datapacks.." />
-        <Dropdown v-model="category" :options="categoryOptions" class="w140" searchable />
-        <Dropdown v-model="sort" :options="sortOptions" class="w110" />
-        <Dropdown v-model="source" :options="sourceOptions" class="w120" />
-      </div>
-      <div class="filters">
-        <span>Minecraft {{ instance.minecraft }} · {{ formatCount(total) }} found · adds to</span>
+    <ContentBrowser v-else-if="worlds.length" kind="datapack" :minecraft="instance.minecraft" :installed="installed" :busy="busy" placeholder="Search datapacks.." @install="install">
+      <template #back><button class="btn" @click="mode = 'installed'">‹ Installed</button></template>
+      <template #filters>
+        <span>· adds to</span>
         <Dropdown v-model="world" :options="options" class="pick small" />
-      </div>
-      <VirtualList v-if="hits.length" class="results" :items="hits" :item-height="rowHeight" :gap="6" :key-of="(h) => h.id" @end="more">
-        <template #default="{ item }">
-          <ModItem
-            :icon="item.iconUrl"
-            :title="item.title"
-            :subtitle="item.author ? `by ${item.author}` : ''"
-            :description="settings.ui.mods.descriptions ? item.description : ''"
-            :compact="settings.ui.mods.compact"
-            :chips="[...(item.downloads ? [`↓ ${formatCount(item.downloads)}`] : []), ...(chosen[item.id] ? [`Ver ${chosen[item.id].versionNumber}`] : []), ...item.categories.slice(0, 3)]"
-            :install-label="installLabel(item)"
-            :busy="busy[item.id]"
-            :installed="isInstalled(item)"
-            :version-label="versionLabel(item)"
-            :version-done="!chosen[item.id] && byProject.has(item.id)"
-            :menu="hitMenu(item)"
-            @install="install(item)"
-            @version="chooseVersion(item)"
-            @open="detail = item"
-            @more="detail = item"
-            @all="detail = item"
-          />
-        </template>
-        <template #footer>
-          <div v-if="searching" class="empty"><span class="spinner" /></div>
-        </template>
-      </VirtualList>
-      <div v-else-if="searching" class="empty"><span class="spinner" /></div>
-      <div v-else class="empty">No datapacks found for Minecraft {{ instance.minecraft }}.</div>
-    </template>
+      </template>
+    </ContentBrowser>
 
     <div v-else-if="loaded" class="empty">Datapacks live inside worlds. Create a world in game first.</div>
 
@@ -316,38 +141,6 @@ onMounted(async () => {
         </div>
       </div>
     </Modal>
-
-    <Modal v-if="versionFor" :title="versionFor.title" :width="520" @close="versionFor = null">
-      <div class="versions scroll">
-        <button v-for="v in versionList" :key="v.id" class="version" :class="{ on: chosen[versionFor.id]?.id === v.id }" @click="pickVersion(v)">
-          <div class="grow">
-            <div class="ellipsis"><b>{{ v.versionNumber }}</b> <span class="muted">{{ v.name !== v.versionNumber ? v.name : "" }}</span></div>
-            <div class="vsub ellipsis">{{ v.gameVersions.slice(0, 6).join(", ") }}{{ v.gameVersions.length > 6 ? "…" : "" }}</div>
-          </div>
-          <span v-if="byProject.get(versionFor.id)?.versionId === v.id" class="tag ok">Installed</span>
-          <span v-else-if="chosen[versionFor.id]?.id === v.id" class="tag">Selected</span>
-          <span v-if="v.channel !== 'release'" class="src">{{ v.channel }}</span>
-          <span class="vdate">{{ v.date.slice(0, 10) }}</span>
-        </button>
-        <div v-if="versionLoading" class="empty"><span class="spinner" /></div>
-        <div v-else-if="!versionList.length" class="empty">No datapack versions for Minecraft {{ instance.minecraft }}.</div>
-      </div>
-    </Modal>
-
-    <ModDetails
-      v-if="detail"
-      :key="detail.source + detail.id"
-      :source="detail.source"
-      :project-id="detail.id"
-      :title="detail.title"
-      :icon-url="detail.iconUrl"
-      :author="detail.author"
-      :summary="detail.description"
-      :page-url="projectUrl(detail)"
-      :action="{ label: installLabel(detail), busy: busy[detail.id], disabled: false, done: isInstalled(detail) }"
-      @action="detail && install(detail)"
-      @close="detail = null"
-    />
   </div>
 </template>
 
@@ -376,38 +169,12 @@ onMounted(async () => {
   width: 200px;
 }
 
-.w140 {
-  width: 140px;
-}
-
-.w110 {
-  width: 110px;
-}
-
-.w120 {
-  width: 120px;
-}
-
-.filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: calc(11px * var(--text-scale, 1));
-  color: var(--text-faint);
-}
-
 .list {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.results {
-  flex: 1;
-  min-height: 0;
-  padding-top: 3px;
 }
 
 .pack {
@@ -496,60 +263,6 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.versions {
-  padding: 0 16px 16px;
-  max-height: 60vh;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.version {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  text-align: left;
-  border-radius: var(--r-row);
-  background: var(--panel);
-  font-size: calc(12px * var(--text-scale, 1));
-  transition: background var(--t-fast);
-}
-
-.version:hover {
-  background: var(--chip-hover);
-}
-
-.version.on {
-  background: var(--accent-bg-hover);
-}
-
-.vsub {
-  font-size: calc(10px * var(--text-scale, 1));
-  color: var(--text-dim);
-  margin-top: 2px;
-}
-
-.tag {
-  font-size: calc(10px * var(--text-scale, 1));
-  padding: 2px 7px;
-  border-radius: 10px;
-  background: var(--panel-3);
-  color: var(--text-dim);
-  flex: none;
-}
-
-.tag.ok {
-  color: var(--accent);
-  background: var(--accent-bg);
-}
-
-.vdate {
-  font-size: calc(10px * var(--text-scale, 1));
-  color: var(--text-faint);
-  flex: none;
 }
 
 .empty {

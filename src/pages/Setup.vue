@@ -107,7 +107,7 @@ onMounted(async () => {
             <div class="choices">
               <button class="choice" :disabled="importing" @click="app.createOpen = true"><b>Create new instance</b><span>Pick a version and loader</span></button>
               <button class="choice" :disabled="importing" @click="importFile('curseforge')"><b>Import CurseForge ZIP</b><span>.zip modpack</span></button>
-              <button class="choice" :disabled="importing" @click="importFile('prism')"><b>Import Prism Launcher ZIP</b><span>.zip instance</span></button>
+              <button class="choice" :disabled="importing" @click="importFile('onesix')"><b>Import OneSix ZIP</b><span>Prism, MultiMC .zip</span></button>
               <button class="choice" :disabled="importing" @click="importFile('modrinth')"><b>Import Modrinth MRPACK</b><span>.mrpack modpack</span></button>
             </div>
             <div v-if="importing" class="importing"><span class="spinner" /> {{ app.progress["import"]?.phase ?? "Importing.." }}</div>

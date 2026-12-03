@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import Dropdown from "../components/Dropdown.vue";
 import KebabMenu, { type MenuItem } from "../components/KebabMenu.vue";
 import Modal from "../components/Modal.vue";
+import HostedServerView from "../components/HostedServerView.vue";
 import { api, errorText, rangeFill, type HostedServer, type SavedServer, type ServerStatus } from "../api";
 import { useApp } from "../stores/app";
 import { useNotify } from "../stores/notify";
@@ -28,7 +29,27 @@ const addForm = reactive({ id: "", name: "", address: "" });
 const addError = ref("");
 
 const hostOpen = ref(false);
-const hostForm = reactive({ name: "", minecraft: "", memory: 2048, port: 25565, motd: "", eula: false, understood: false });
+const hostForm = reactive({ name: "", minecraft: "", memory: 2048, port: 25565, motd: "", software: "vanilla" as HostedServer["software"], eula: false, understood: false });
+const managing = ref("");
+const managed = computed(() => hosted.value.find((s) => s.id === managing.value) ?? null);
+const softwareOptions = [
+  { value: "vanilla", label: "Vanilla", hint: "Official Mojang server" },
+  { value: "paper", label: "Paper", hint: "Faster, runs plugins" },
+];
+
+async function manage(server: HostedServer) {
+  logs[server.id] = await api.hostedLogs(server.id).catch(() => logs[server.id] ?? []);
+  managing.value = server.id;
+}
+
+function replaceHosted(server: HostedServer) {
+  hosted.value = hosted.value.map((s) => (s.id === server.id ? { ...server, state: s.state } : s));
+}
+
+function deletedHosted(id: string) {
+  hosted.value = hosted.value.filter((s) => s.id !== id);
+  managing.value = "";
+}
 const hostError = ref("");
 const creating = ref(false);
 
@@ -128,7 +149,7 @@ function openHost() {
   const used = new Set(hosted.value.map((s) => s.port));
   let port = 25565;
   while (used.has(port)) port++;
-  Object.assign(hostForm, { name: "", minecraft: app.versions?.latestRelease ?? "", memory: 2048, port, motd: "", eula: false, understood: false });
+  Object.assign(hostForm, { name: "", minecraft: app.versions?.latestRelease ?? "", memory: 2048, port, motd: "", software: "vanilla", eula: false, understood: false });
   hostError.value = "";
   hostOpen.value = true;
 }
@@ -144,6 +165,7 @@ async function submitHost() {
       memory: hostForm.memory,
       port: hostForm.port,
       motd: hostForm.motd,
+      software: hostForm.software,
       acceptEula: hostForm.eula,
     });
     hosted.value = [...hosted.value, server];
@@ -301,7 +323,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
         <button class="btn" :disabled="!saved.length" @click="pingAll">Refresh</button>
         <button class="btn primary" @click="openAdd()">+ Add server</button>
       </template>
-      <button v-else class="btn primary" @click="openHost">+ Add your own server</button>
+      <button v-else-if="!managed" class="btn primary" @click="openHost">+ Add your own server</button>
     </div>
 
     <div v-if="tab === 'saved'" class="list scroll">
@@ -340,6 +362,19 @@ onUnmounted(() => unlisten.forEach((u) => u()));
       </div>
     </div>
 
+    <HostedServerView
+      v-else-if="managed"
+      :key="managed.id"
+      :server="managed"
+      :logs="logs[managed.id] ?? []"
+      :lan="lan"
+      @back="managing = ''"
+      @start="start(managed)"
+      @stop="stop(managed)"
+      @updated="replaceHosted"
+      @deleted="deletedHosted(managed.id)"
+    />
+
     <div v-else class="list scroll">
       <div class="warning">
         <b>This is not a free VPS.</b>
@@ -354,7 +389,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
           <div class="info">
             <div class="line">
               <span class="name ellipsis">{{ server.name }}</span>
-              <span class="addr">Minecraft {{ server.minecraft }} · {{ gb(server.memory) }} · port {{ server.port }}</span>
+              <span class="addr">{{ server.software === "paper" ? "Paper" : "Vanilla" }} {{ server.minecraft }} · {{ gb(server.memory) }} · port {{ server.port }}</span>
             </div>
             <div class="motd">
               {{ stateLabels[server.state] }}
@@ -366,6 +401,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
               </template>
             </div>
           </div>
+          <button class="btn" @click="manage(server)">Manage</button>
           <button class="btn" :class="{ on: consoleFor === server.id }" @click="toggleConsole(server)">Console</button>
           <button v-if="server.state === 'stopped'" class="btn primary" @click="start(server)">Start</button>
           <button v-else class="btn danger" :disabled="server.state === 'preparing' || server.state === 'stopping'" @click="stop(server)">
@@ -387,7 +423,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
       </div>
       <div v-if="!hosted.length" class="blank">
         <b>Host a world for your friends</b>
-        <span>Zip downloads the official Minecraft server from Mojang and runs it on this PC.</span>
+        <span>Zip downloads the official Minecraft server, or Paper for plugins, and runs it on this PC.</span>
         <button class="btn primary" @click="openHost">+ Add your own server</button>
       </div>
     </div>
@@ -425,6 +461,8 @@ onUnmounted(() => unlisten.forEach((u) => u()));
             <input v-model.number="hostForm.port" class="field" type="number" min="1024" max="65535" />
           </div>
         </div>
+        <label class="label">Server software</label>
+        <Dropdown v-model="hostForm.software" :options="softwareOptions" />
         <label class="label">Memory · {{ gb(hostForm.memory) }}</label>
         <input v-model.number="hostForm.memory" type="range" min="1024" :max="maxMemory" step="512" :style="rangeFill(hostForm.memory, 1024, maxMemory)" />
         <label class="label">Message of the day (optional)</label>

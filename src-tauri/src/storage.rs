@@ -339,7 +339,9 @@ impl Settings {
     }
 }
 
-pub const LANGUAGES: [&str; 7] = ["en", "es", "pt-BR", "de", "fr", "pl", "ru"];
+pub const LANGUAGES: [&str; 24] = [
+    "en", "es", "pt-BR", "de", "fr", "it", "nl", "pl", "cs", "hu", "ro", "sv", "lv", "lt", "tr", "ru", "uk", "bg", "zh-CN", "zh-TW", "ja", "ko", "vi", "id",
+];
 
 fn is_hex_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].chars().all(|c| c.is_ascii_hexdigit())

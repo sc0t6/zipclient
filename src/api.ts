@@ -1,7 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Loader = "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" | "horizon";
-export type ContentKind = "mod" | "resourcepack" | "shader" | "modpack" | "datapack";
+export type Loader = "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" | "liteloader" | "horizon";
+export type ContentKind = "mod" | "resourcepack" | "shader" | "modpack" | "datapack" | "world" | "plugin";
+export type ExportFormat = "zip" | "onesix" | "modrinth" | "curseforge" | "text" | "markdown" | "json" | "html";
+
+export const exportFormats: { value: ExportFormat; label: string; ext: string; note: string }[] = [
+  { value: "zip", label: "Zip", ext: "zip", note: "Full instance for Zip, with settings and worlds" },
+  { value: "onesix", label: "OneSix", ext: "zip", note: "Prism Launcher and MultiMC instance" },
+  { value: "modrinth", label: "Modrinth", ext: "mrpack", note: ".mrpack modpack, links files found on Modrinth" },
+  { value: "curseforge", label: "CurseForge", ext: "zip", note: "CurseForge modpack, links files from CurseForge" },
+  { value: "text", label: "Text", ext: "txt", note: "Plain list of mods, resource packs and shaders" },
+  { value: "markdown", label: "Markdown", ext: "md", note: "List with links, for GitHub or Discord" },
+  { value: "json", label: "JSON", ext: "json", note: "Machine readable list with project ids" },
+  { value: "html", label: "HTML", ext: "html", note: "Web page with links" },
+];
 
 export interface Settings {
   schema: number;
@@ -359,7 +371,65 @@ export interface HostedServer {
   port: number;
   motd: string;
   created: number;
+  software: ServerSoftware;
   state: "stopped" | "preparing" | "starting" | "running" | "stopping";
+}
+
+export type ServerSoftware = "vanilla" | "paper";
+export type PlayerAction = "op" | "deop" | "ban" | "pardon" | "kick" | "whitelist" | "unwhitelist";
+
+export interface ServerWorld {
+  folder: string;
+  size: number;
+  active: boolean;
+}
+
+export interface ServerPlugin {
+  file: string;
+  enabled: boolean;
+  size: number;
+  title: string;
+  version: string;
+  source: string;
+  projectId: string;
+  versionId: string;
+  iconUrl: string;
+}
+
+export interface ServerFile {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  modified: number;
+  text: boolean;
+}
+
+export interface ServerPlayer {
+  name: string;
+  uuid: string;
+  online: boolean;
+  op: boolean;
+  banned: boolean;
+  whitelisted: boolean;
+  expires: string;
+}
+
+export interface PackVersion {
+  id: string;
+  name: string;
+  minecraft: string;
+}
+
+export interface PackHit {
+  id: string;
+  name: string;
+  summary: string;
+  author: string;
+  icon: string;
+  downloads: number;
+  url: string;
+  versions: PackVersion[];
 }
 
 export interface SystemInfo {
@@ -401,7 +471,7 @@ export const api = {
   deleteInstance: (id: string) => invoke<void>("instance_delete", { id }),
   setInstanceIcon: (id: string, path: string | null) => invoke<Instance>("instance_set_icon", { id, path }),
   instanceIcon: (id: string) => invoke<string | null>("instance_icon", { id }),
-  exportInstance: (id: string, path: string) => invoke<void>("instance_export", { id, path }),
+  exportInstance: (id: string, path: string, format: ExportFormat = "zip") => invoke<string[]>("instance_export", { id, path, format }),
   importInstance: (path: string) => invoke<ImportResult>("instance_import", { path }),
   installModpack: (projectId: string, versionId: string | null) => invoke<ImportResult>("modpack_install", { projectId, versionId }),
   openInstanceFolder: (id: string, sub?: string) => invoke<void>("instance_open_folder", { id, sub: sub ?? null }),
@@ -480,8 +550,29 @@ export const api = {
   removeServer: (id: string) => invoke<void>("server_remove", { id }),
   pingServer: (address: string) => invoke<ServerStatus>("server_ping", { address }),
   hostedServers: () => invoke<HostedServer[]>("hosted_list"),
-  createHosted: (request: { name: string; minecraft: string; memory: number; port: number; motd: string; acceptEula: boolean }) =>
+  createHosted: (request: { name: string; minecraft: string; memory: number; port: number; motd: string; software: ServerSoftware; acceptEula: boolean }) =>
     invoke<HostedServer>("hosted_create", { request }),
+  updateHosted: (id: string, patch: Partial<Pick<HostedServer, "name" | "memory" | "port" | "motd" | "software">>) => invoke<HostedServer>("hosted_update", { id, patch }),
+  hostedProperties: (id: string) => invoke<[string, string][]>("hosted_properties", { id }),
+  saveHostedProperties: (id: string, props: [string, string][]) => invoke<HostedServer>("hosted_properties_save", { id, props }),
+  hostedWorlds: (id: string) => invoke<ServerWorld[]>("hosted_worlds", { id }),
+  setHostedWorld: (id: string, folder: string) => invoke<void>("hosted_world_set", { id, folder }),
+  deleteHostedWorld: (id: string, folder: string) => invoke<void>("hosted_world_delete", { id, folder }),
+  importHostedWorld: (id: string, instanceId: string, world: string) => invoke<string>("hosted_world_import", { id, instanceId, world }),
+  downloadHostedWorld: (id: string, source: string, projectId: string, versionId: string | null) => invoke<string>("hosted_world_download", { id, source, projectId, versionId }),
+  hostedPlugins: (id: string) => invoke<ServerPlugin[]>("hosted_plugins", { id }),
+  addHostedPlugin: (id: string, source: string, projectId: string, versionId: string | null) => invoke<string>("hosted_plugin_add", { id, source, projectId, versionId }),
+  removeHostedPlugin: (id: string, file: string) => invoke<void>("hosted_plugin_remove", { id, file }),
+  toggleHostedPlugin: (id: string, file: string, enabled: boolean) => invoke<void>("hosted_plugin_toggle", { id, file, enabled }),
+  hostedFiles: (id: string, path: string) => invoke<ServerFile[]>("hosted_files", { id, path }),
+  readHostedFile: (id: string, path: string) => invoke<string>("hosted_file_read", { id, path }),
+  writeHostedFile: (id: string, path: string, content: string) => invoke<void>("hosted_file_write", { id, path, content }),
+  deleteHostedFile: (id: string, path: string) => invoke<void>("hosted_file_delete", { id, path }),
+  hostedPlayers: (id: string) => invoke<ServerPlayer[]>("hosted_players", { id }),
+  hostedPlayerAction: (id: string, action: PlayerAction, name: string) => invoke<void>("hosted_player_action", { id, action, name }),
+  installWorld: (id: string, source: string, projectId: string, versionId: string | null) => invoke<string>("world_install", { id, source, projectId, versionId }),
+  packSearch: (platform: string, query: string) => invoke<PackHit[]>("pack_search", { platform, query }),
+  packInstall: (platform: string, id: string, version: string | null) => invoke<ImportResult>("pack_install", { platform, id, version }),
   deleteHosted: (id: string) => invoke<void>("hosted_delete", { id }),
   startHosted: (id: string) => invoke<void>("hosted_start", { id }),
   stopHosted: (id: string) => invoke<void>("hosted_stop", { id }),
@@ -530,5 +621,6 @@ export const loaderNames: Record<Loader, string> = {
   forge: "Forge",
   neoforge: "NeoForge",
   quilt: "Quilt",
+  liteloader: "LiteLoader",
   horizon: "Horizon",
 };

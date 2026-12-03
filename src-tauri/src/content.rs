@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 const MODRINTH: &str = "https://api.modrinth.com/v2";
 const CURSEFORGE: &str = "https://api.curseforge.com/v1";
 const INDEX_FILE: &str = ".zip-content.json";
+const PLUGIN_LOADERS: [&str; 4] = ["paper", "spigot", "bukkit", "purpur"];
 
 pub fn folder_for(kind: &str) -> Result<&'static str> {
     match kind {
@@ -123,7 +124,17 @@ fn curseforge_class(kind: &str) -> u32 {
         "shader" => 6552,
         "modpack" => 4471,
         "datapack" => 6945,
+        "world" => 17,
+        "plugin" => 5,
         _ => 6,
+    }
+}
+
+fn modrinth_loaders(loader: &str, minecraft: &str) -> Vec<String> {
+    if loader == "fabric" && crate::minecraft::loaders::legacy_fabric(minecraft) {
+        vec!["fabric".into(), "legacy-fabric".into()]
+    } else {
+        vec![loader.to_string()]
     }
 }
 
@@ -133,6 +144,7 @@ fn curseforge_loader(loader: &str) -> Option<u32> {
         "fabric" => Some(4),
         "quilt" => Some(5),
         "neoforge" => Some(6),
+        "liteloader" => Some(3),
         _ => None,
     }
 }
@@ -251,12 +263,18 @@ pub async fn search(q: SearchQuery) -> Result<SearchResult> {
             .unwrap_or_default();
         return Ok(SearchResult { hits, total: body["pagination"]["totalCount"].as_u64().unwrap_or(0) });
     }
+    if q.kind == "world" {
+        return Ok(SearchResult { hits: Vec::new(), total: 0 });
+    }
     let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", q.kind)]];
+    if q.kind == "plugin" {
+        facets.push(PLUGIN_LOADERS.iter().map(|l| format!("categories:{l}")).collect());
+    }
     if !q.minecraft.is_empty() && q.kind != "modpack" {
         facets.push(vec![format!("versions:{}", q.minecraft)]);
     }
     if q.kind == "mod" && !q.loader.is_empty() && q.loader != "vanilla" {
-        facets.push(vec![format!("categories:{}", q.loader)]);
+        facets.push(modrinth_loaders(&q.loader, &q.minecraft).iter().map(|l| format!("categories:{l}")).collect());
     }
     if !q.category.is_empty() {
         facets.push(vec![format!("categories:{}", q.category)]);
@@ -328,7 +346,7 @@ pub async fn categories(source: &str, kind: &str) -> Result<Vec<Category>> {
             .unwrap_or_default());
     }
     let all: Vec<serde_json::Value> = net::get_json_cached(&format!("{MODRINTH}/tag/category"), "modrinth-categories", 24 * 3600).await?;
-    let tag = if kind == "datapack" { "mod" } else { kind };
+    let tag = if matches!(kind, "datapack" | "plugin") { "mod" } else { kind };
     let mut out: Vec<Category> = all
         .iter()
         .filter(|c| c["project_type"].as_str() == Some(tag) && c["header"].as_str() == Some("categories"))
@@ -485,8 +503,10 @@ pub async fn versions(source: &str, project_id: &str, kind: &str, minecraft: &st
     }
     if kind == "datapack" {
         params.push(("loaders", serde_json::to_string(&["datapack"])?));
+    } else if kind == "plugin" {
+        params.push(("loaders", serde_json::to_string(&PLUGIN_LOADERS)?));
     } else if kind == "mod" && loader != "vanilla" && !loader.is_empty() {
-        params.push(("loaders", serde_json::to_string(&[loader])?));
+        params.push(("loaders", serde_json::to_string(&modrinth_loaders(loader, minecraft))?));
     }
     let body: Vec<serde_json::Value> = net::client()
         .get(format!("{MODRINTH}/project/{project_id}/version"))
@@ -658,11 +678,14 @@ pub struct DatapackSource {
 
 pub fn datapack_sources(instance_id: &str, world: &str) -> Result<Vec<DatapackSource>> {
     let game_dir = instances::game_dir(&instances::get(instance_id)?)?;
-    let folder = datapack_folder(world)?;
-    Ok(load_index(&game_dir)
+    tracked(&game_dir, &datapack_folder(world)?)
+}
+
+pub fn tracked(game_dir: &Path, folder: &str) -> Result<Vec<DatapackSource>> {
+    Ok(load_index(game_dir)
         .files
         .into_iter()
-        .filter(|(path, _)| path.starts_with(&folder) && game_dir.join(path).is_file())
+        .filter(|(path, _)| path.starts_with(folder) && game_dir.join(path).is_file())
         .map(|(path, e)| DatapackSource {
             file: path[folder.len()..].to_string(),
             source: e.source,
@@ -673,6 +696,126 @@ pub fn datapack_sources(instance_id: &str, world: &str) -> Result<Vec<DatapackSo
             version: e.version_number,
         })
         .collect())
+}
+
+async fn pick_version(source: &str, project_id: &str, kind: &str, minecraft: &str, version_id: Option<String>) -> Result<ContentVersion> {
+    let mut list = versions(source, project_id, kind, minecraft, "").await?;
+    if list.is_empty() && !minecraft.is_empty() && matches!(kind, "world" | "plugin") {
+        list = versions(source, project_id, kind, "", "").await?;
+    }
+    let chosen = match version_id.filter(|v| !v.is_empty()) {
+        Some(v) => list.into_iter().find(|x| x.id == v).ok_or_else(|| Error::msg("That version is not available"))?,
+        None => {
+            let stable = list.iter().position(|v| v.channel == "release").unwrap_or(0);
+            list.into_iter().nth(stable).ok_or_else(|| Error::msg(format!("No version for Minecraft {minecraft}")))?
+        }
+    };
+    if chosen.url.is_empty() {
+        return Err(Error::msg("The author turned off downloads in other apps. Open its page to get it."));
+    }
+    Ok(chosen)
+}
+
+fn folder_name(text: &str) -> String {
+    let cleaned: String = text.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c }).collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned: String = cleaned.trim_matches(['.', ' ']).chars().take(48).collect();
+    if cleaned.is_empty() {
+        "World".into()
+    } else {
+        cleaned
+    }
+}
+
+pub fn extract_world(zip_path: &Path, saves: &Path, title: &str) -> Result<String> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?).map_err(|_| Error::msg("The download is not a valid zip file"))?;
+    let names: Vec<String> = archive.file_names().map(|n| n.replace('\\', "/")).collect();
+    let level = names
+        .iter()
+        .filter(|n| *n == "level.dat" || n.ends_with("/level.dat"))
+        .min_by_key(|n| n.len())
+        .cloned()
+        .ok_or_else(|| Error::msg("This download has no level.dat, so it is not a Minecraft world"))?;
+    let prefix = level.strip_suffix("level.dat").unwrap_or("").to_string();
+    let fallback = prefix.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+    let base = folder_name(if title.trim().is_empty() { &fallback } else { title });
+    let mut folder = base.clone();
+    let mut n = 2;
+    while saves.join(&folder).exists() {
+        folder = format!("{base} ({n})");
+        n += 1;
+    }
+    let dest = saves.join(&folder);
+    std::fs::create_dir_all(&dest)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let Some(enclosed) = entry.enclosed_name() else { continue };
+        let name = enclosed.to_string_lossy().replace('\\', "/");
+        let Some(relative) = name.strip_prefix(prefix.as_str()) else { continue };
+        if relative.is_empty() {
+            continue;
+        }
+        let target = storage::safe_join(&dest, relative)?;
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::io::copy(&mut entry, &mut std::fs::File::create(&target)?)?;
+    }
+    Ok(folder)
+}
+
+pub async fn install_world(source: &str, project_id: &str, version_id: Option<String>, minecraft: &str, saves: &Path, reporter: &Reporter) -> Result<String> {
+    let chosen = pick_version(source, project_id, "world", minecraft, version_id).await?;
+    let tmp = storage::cache_dir().join("worlds").join(format!("{}.zip", chosen.id));
+    reporter.phase(&format!("Downloading {}", chosen.file_name));
+    net::download_all(
+        vec![DownloadItem::new(chosen.url.clone(), tmp.clone(), (!chosen.sha1.is_empty()).then(|| chosen.sha1.clone()), (chosen.size > 0).then_some(chosen.size))],
+        reporter.progress(),
+        true,
+    )
+    .await?;
+    let (title, _) = project_meta(source, project_id).await;
+    reporter.phase("Unpacking world");
+    std::fs::create_dir_all(saves)?;
+    let (zip, saves) = (tmp.clone(), saves.to_path_buf());
+    let folder = tokio::task::spawn_blocking(move || extract_world(&zip, &saves, &title)).await.map_err(|e| Error::msg(e.to_string()))?;
+    let _ = std::fs::remove_file(&tmp);
+    folder
+}
+
+pub async fn install_plugin(server_dir: &Path, source: &str, project_id: &str, version_id: Option<String>, minecraft: &str, reporter: &Reporter) -> Result<String> {
+    let chosen = pick_version(source, project_id, "plugin", minecraft, version_id).await?;
+    let name = Path::new(&chosen.file_name).file_name().map(|f| f.to_string_lossy().to_string()).ok_or_else(|| Error::msg("Invalid file name"))?;
+    if !name.to_ascii_lowercase().ends_with(".jar") {
+        return Err(Error::msg(format!("{name} is not a plugin jar")));
+    }
+    let relative = format!("plugins/{name}");
+    let target = storage::safe_join(server_dir, &relative)?;
+    reporter.phase(&format!("Downloading {name}"));
+    net::download_all(
+        vec![DownloadItem::new(chosen.url.clone(), target, (!chosen.sha1.is_empty()).then(|| chosen.sha1.clone()), (chosen.size > 0).then_some(chosen.size))],
+        reporter.progress(),
+        true,
+    )
+    .await?;
+    let mut index = load_index(server_dir);
+    let old: Vec<String> = index.files.iter().filter(|(p, e)| p.starts_with("plugins/") && e.project_id == project_id && **p != relative).map(|(p, _)| p.clone()).collect();
+    for p in old {
+        let _ = std::fs::remove_file(server_dir.join(&p));
+        index.files.remove(&p);
+    }
+    let (title, icon) = project_meta(source, project_id).await;
+    let title = if title.is_empty() { name } else { title };
+    index.files.insert(
+        relative,
+        IndexEntry { source: source.into(), project_id: project_id.into(), version_id: chosen.id, title: title.clone(), icon_url: icon, version_number: chosen.version_number, sha1: chosen.sha1, size: chosen.size, local_checked: false },
+    );
+    save_index(server_dir, &index)?;
+    Ok(title)
 }
 
 pub async fn install_datapack(instance_id: &str, world: &str, source: &str, project_id: &str, version_id: Option<String>, reporter: &Reporter) -> Result<String> {
@@ -1346,6 +1489,27 @@ pub async fn update_file(instance_id: &str, relative: &str, version_id: &str, re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_plugin_and_world() {
+        std::env::set_var("ZIP_DATA_DIR", std::env::temp_dir().join("zip-platforms-test"));
+        storage::init_root().unwrap();
+        storage::load_settings();
+        let dir = tempfile::tempdir().unwrap();
+        let reporter = Reporter::silent("test");
+        let title = install_plugin(dir.path(), "modrinth", "luckperms", None, "26.3", &reporter).await.unwrap();
+        let plugins: Vec<String> = std::fs::read_dir(dir.path().join("plugins")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        println!("plugin {title}: {plugins:?} tracked {}", tracked(dir.path(), "plugins/").unwrap().len());
+        let query = SearchQuery { source: "curseforge".into(), kind: "world".into(), query: "one chunk".into(), minecraft: "26.3".into(), loader: String::new(), category: String::new(), sort: String::new(), offset: 0, limit: 5 };
+        let hits = search(query).await.unwrap();
+        println!("worlds found {}: {}", hits.total, hits.hits.first().map(|h| h.title.as_str()).unwrap_or(""));
+        let folder = install_world("curseforge", &hits.hits[0].id, None, "26.3", dir.path(), &reporter).await.unwrap();
+        assert!(dir.path().join(&folder).join("level.dat").is_file());
+        println!("world folder {folder}");
+        let plugins = search(SearchQuery { source: "modrinth".into(), kind: "plugin".into(), query: String::new(), minecraft: "26.3".into(), loader: "paper".into(), category: String::new(), sort: String::new(), offset: 0, limit: 3 }).await.unwrap();
+        println!("plugins for 26.3 on Modrinth: {}", plugins.total);
+    }
 
     fn jar(entries: &[(&str, &[u8])]) -> (tempfile::TempDir, PathBuf) {
         use std::io::Write;

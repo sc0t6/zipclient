@@ -5,8 +5,9 @@ import Dropdown from "../components/Dropdown.vue";
 import InstanceIcon from "../components/InstanceIcon.vue";
 import IconPicker from "../components/IconPicker.vue";
 import Modal from "../components/Modal.vue";
-import { api, errorText, formatPlaytime, loaderNames, type Instance, type PlaySession } from "../api";
-import { importFile, importing } from "../importer";
+import { api, errorText, exportFormats, formatPlaytime, loaderNames, type Instance, type PlaySession } from "../api";
+import { importFile, importFolder, importing } from "../importer";
+import { loaderIcons } from "../brand";
 import { useApp } from "../stores/app";
 import { useNotify } from "../stores/notify";
 import { useSettings } from "../stores/settings";
@@ -172,13 +173,16 @@ const duplicate = () =>
     notify.success("Instance duplicated", copy.name);
   });
 
-const exportInstance = () =>
+const exportOpen = ref(false);
+
+const exportAs = (format: (typeof exportFormats)[number]) =>
   run("Export", async () => {
+    exportOpen.value = false;
     const i = selected.value!;
-    const path = await save({ defaultPath: `${i.name}.zip`, filters: [{ name: "Zip instance", extensions: ["zip"] }] });
+    const path = await save({ defaultPath: `${i.name}.${format.ext}`, filters: [{ name: `${format.label} export`, extensions: [format.ext] }] });
     if (!path) return;
-    await api.exportInstance(i.id, path);
-    notify.success("Instance exported", path);
+    const notes = await api.exportInstance(i.id, path, format.value);
+    notify.success("Instance exported", [path, ...notes].join("\n"));
   });
 
 const repair = () =>
@@ -268,9 +272,12 @@ function lastPlayed(i: Instance) {
           </button>
           <Transition name="pop">
             <div v-if="importMenu" class="pop-menu" @mouseleave="importMenu = false">
-              <button @click="importMenu = false; importFile('curseforge')">CurseForge .zip</button>
-              <button @click="importMenu = false; importFile('prism')">Prism Launcher .zip</button>
+              <button @click="importMenu = false; importFile('onesix')">OneSix .zip</button>
               <button @click="importMenu = false; importFile('modrinth')">Modrinth .mrpack</button>
+              <button @click="importMenu = false; importFile('curseforge')">CurseForge .zip</button>
+              <button @click="importMenu = false; importFile('technic')">Technic .zip</button>
+              <button @click="importMenu = false; importFile('ftbapp')">FTB App .zip</button>
+              <button @click="importMenu = false; importFolder()">Instance folder…</button>
               <button @click="importMenu = false; importFile('any')">Zip export .zip</button>
             </div>
           </Transition>
@@ -287,6 +294,7 @@ function lastPlayed(i: Instance) {
           <input v-if="renaming" v-model="renameValue" class="field rename" maxlength="64" autofocus @keydown.enter="commitRename" @keydown.esc="renaming = false" @blur="commitRename" />
           <h2 v-else class="ellipsis" title="Double-click to rename" @dblclick="startRename">{{ selected.name }}</h2>
           <div class="meta">
+            <img :src="loaderIcons[selected.loader]" class="meta-icon" alt="" />
             {{ selected.loader === "vanilla" ? "Vanilla" : `${loaderNames[selected.loader]} ${selected.loader_version}` }} · Minecraft {{ selected.minecraft }}
             <template v-if="selected.modpack"> · {{ selected.modpack.name }} {{ selected.modpack.version }}</template>
           </div>
@@ -306,7 +314,7 @@ function lastPlayed(i: Instance) {
             <div v-if="menuOpen" class="pop-menu right" @mouseleave="menuOpen = false">
               <button @click="startRename">Rename</button>
               <button @click="duplicate">Duplicate</button>
-              <button @click="exportInstance">Export</button>
+              <button @click="menuOpen = false; exportOpen = true">Export</button>
               <button :disabled="!!game" @click="install">Download files now</button>
               <button :disabled="!!game" @click="repair">Repair installation</button>
               <button @click="menuOpen = false; iconOpen = true">Change icon</button>
@@ -374,6 +382,17 @@ function lastPlayed(i: Instance) {
         <div class="row end">
           <button class="btn" @click="uploadIcon">Upload image…</button>
           <button class="btn primary" @click="iconOpen = false">Done</button>
+        </div>
+      </div>
+    </Modal>
+    <Modal v-if="exportOpen && selected" :title="`Export ${selected.name}`" :width="460" @close="exportOpen = false">
+      <div class="confirm-body">
+        <div class="formats">
+          <button v-for="f in exportFormats" :key="f.value" class="format" @click="exportAs(f)">
+            <b>{{ f.label }}</b>
+            <span>{{ f.note }}</span>
+            <small>.{{ f.ext }}</small>
+          </button>
         </div>
       </div>
     </Modal>
@@ -854,6 +873,44 @@ h3 {
 .blank-inner p {
   color: var(--text-dim);
   margin: 0 0 8px;
+}
+
+.meta-icon {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  margin-right: 3px;
+}
+
+.formats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.format {
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  text-align: left;
+  border-radius: var(--r-row);
+  background: var(--panel-2);
+  font-size: calc(12px * var(--text-scale, 1));
+  transition: background var(--t-fast);
+}
+
+.format:hover {
+  background: var(--chip-hover);
+}
+
+.format span {
+  color: var(--text-dim);
+}
+
+.format small {
+  color: var(--text-faint);
 }
 
 .confirm-body {

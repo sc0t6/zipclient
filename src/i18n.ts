@@ -6,11 +6,29 @@ export const languages = [
   { value: "pt-BR", label: "Português (Brasil)" },
   { value: "de", label: "Deutsch" },
   { value: "fr", label: "Français" },
+  { value: "it", label: "Italiano" },
+  { value: "nl", label: "Nederlands" },
   { value: "pl", label: "Polski" },
+  { value: "cs", label: "Čeština" },
+  { value: "hu", label: "Magyar" },
+  { value: "ro", label: "Română" },
+  { value: "sv", label: "Svenska" },
+  { value: "lv", label: "Latviešu" },
+  { value: "lt", label: "Lietuvių" },
+  { value: "tr", label: "Türkçe" },
   { value: "ru", label: "Русский" },
+  { value: "uk", label: "Українська" },
+  { value: "bg", label: "Български" },
+  { value: "zh-CN", label: "简体中文" },
+  { value: "zh-TW", label: "繁體中文" },
+  { value: "ja", label: "日本語" },
+  { value: "ko", label: "한국어" },
+  { value: "vi", label: "Tiếng Việt" },
+  { value: "id", label: "Bahasa Indonesia" },
 ];
 
 const columns: Record<string, number> = { es: 1, "pt-BR": 2, de: 3, fr: 4, pl: 5, ru: 6 };
+const extra = import.meta.glob<{ default: string[] }>("./lang/*.ts");
 const ATTRS = ["placeholder", "title", "aria-label"];
 const SKIP = "script,style,textarea,[translate=no]";
 
@@ -78,11 +96,18 @@ export function startI18n() {
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
 }
 
-export function setLanguage(lang: string) {
+export async function setLanguage(lang: string) {
   if (lang === current) return;
   current = lang;
   const col = columns[lang];
-  dict = col ? new Map(rows.map((r) => [r[0], r[col]])) : null;
+  let next: Map<string, string> | null = col ? new Map(rows.map((r) => [r[0], r[col]])) : null;
+  const load = extra[`./lang/${lang}.ts`];
+  if (!col && load) {
+    const list = (await load().catch(() => ({ default: [] as string[] }))).default;
+    if (current !== lang) return;
+    next = list.length === rows.length ? new Map(rows.map((r, i) => [r[0], list[i] || r[0]])) : null;
+  }
+  dict = next;
   document.documentElement.lang = lang;
   walk(document.body);
 }

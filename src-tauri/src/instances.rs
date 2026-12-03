@@ -119,7 +119,7 @@ pub fn validate_name(name: &str) -> Result<String> {
 }
 
 pub fn validate_loader(loader: &str) -> Result<()> {
-    if matches!(loader, "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" | "horizon") {
+    if matches!(loader, "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" | "liteloader" | "horizon") {
         Ok(())
     } else {
         Err(Error::msg(format!("Unsupported loader: {loader}")))
@@ -491,6 +491,7 @@ mod tests {
         assert_eq!(validate_name("  Survival ").unwrap(), "Survival");
         assert!(validate_name(&"x".repeat(65)).is_err());
         assert!(validate_loader("fabric").is_ok());
-        assert!(validate_loader("liteloader").is_err());
+        assert!(validate_loader("liteloader").is_ok());
+        assert!(validate_loader("rift").is_err());
     }
 }

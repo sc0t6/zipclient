@@ -3,6 +3,7 @@ mod content;
 mod crash;
 mod diagnostics;
 mod error;
+mod exporter;
 mod files;
 mod game;
 mod horizon;
@@ -15,6 +16,7 @@ mod net;
 mod news;
 mod optimize;
 mod platform;
+mod platforms;
 mod servers;
 mod skins;
 mod storage;
@@ -184,8 +186,8 @@ async fn instance_icon(id: String) -> Option<String> {
 }
 
 #[tauri::command]
-async fn instance_export(id: String, path: String) -> Result<()> {
-    tokio::task::spawn_blocking(move || instances::export(&id, &PathBuf::from(path))).await.map_err(|e| Error::msg(e.to_string()))?
+async fn instance_export(id: String, path: String, format: Option<String>) -> Result<Vec<String>> {
+    exporter::export(&id, format.as_deref().unwrap_or("zip"), &PathBuf::from(path)).await
 }
 
 #[tauri::command]
@@ -593,6 +595,119 @@ async fn hosted_delete(id: String) -> Result<()> {
 }
 
 #[tauri::command]
+async fn hosted_update(id: String, patch: servers::HostedPatch) -> Result<servers::HostedServer> {
+    blocking(move || servers::hosted_update(&id, patch)).await
+}
+
+#[tauri::command]
+async fn hosted_properties(id: String) -> Result<Vec<(String, String)>> {
+    blocking(move || servers::properties_get(&id)).await
+}
+
+#[tauri::command]
+async fn hosted_properties_save(id: String, props: Vec<(String, String)>) -> Result<servers::HostedServer> {
+    blocking(move || servers::properties_set(&id, props)).await
+}
+
+#[tauri::command]
+async fn hosted_worlds(id: String) -> Result<Vec<servers::ServerWorld>> {
+    blocking(move || servers::worlds(&id)).await
+}
+
+#[tauri::command]
+async fn hosted_world_set(id: String, folder: String) -> Result<()> {
+    blocking(move || servers::set_world(&id, &folder)).await
+}
+
+#[tauri::command]
+async fn hosted_world_delete(id: String, folder: String) -> Result<()> {
+    blocking(move || servers::delete_world(&id, &folder)).await
+}
+
+#[tauri::command]
+async fn hosted_world_import(id: String, instance_id: String, world: String) -> Result<String> {
+    blocking(move || servers::import_world(&id, &instance_id, &world)).await
+}
+
+#[tauri::command]
+async fn hosted_world_download(app: AppHandle, id: String, source: String, project_id: String, version_id: Option<String>) -> Result<String> {
+    servers::download_world(&app, &id, &source, &project_id, version_id).await
+}
+
+#[tauri::command]
+async fn hosted_plugins(id: String) -> Result<Vec<servers::ServerPlugin>> {
+    blocking(move || servers::plugins(&id)).await
+}
+
+#[tauri::command]
+async fn hosted_plugin_add(app: AppHandle, id: String, source: String, project_id: String, version_id: Option<String>) -> Result<String> {
+    servers::add_plugin(&app, &id, &source, &project_id, version_id).await
+}
+
+#[tauri::command]
+async fn hosted_plugin_remove(id: String, file: String) -> Result<()> {
+    blocking(move || servers::remove_plugin(&id, &file)).await
+}
+
+#[tauri::command]
+async fn hosted_plugin_toggle(id: String, file: String, enabled: bool) -> Result<()> {
+    blocking(move || servers::toggle_plugin(&id, &file, enabled)).await
+}
+
+#[tauri::command]
+async fn hosted_files(id: String, path: String) -> Result<Vec<servers::ServerFile>> {
+    blocking(move || servers::files(&id, &path)).await
+}
+
+#[tauri::command]
+async fn hosted_file_read(id: String, path: String) -> Result<String> {
+    blocking(move || servers::read_file(&id, &path)).await
+}
+
+#[tauri::command]
+async fn hosted_file_write(id: String, path: String, content: String) -> Result<()> {
+    blocking(move || servers::write_file(&id, &path, &content)).await
+}
+
+#[tauri::command]
+async fn hosted_file_delete(id: String, path: String) -> Result<()> {
+    blocking(move || servers::delete_file(&id, &path)).await
+}
+
+#[tauri::command]
+async fn hosted_players(id: String) -> Result<Vec<servers::ServerPlayer>> {
+    blocking(move || servers::players(&id)).await
+}
+
+#[tauri::command]
+async fn hosted_player_action(id: String, action: String, name: String) -> Result<()> {
+    blocking(move || servers::player_action(&id, &action, &name)).await
+}
+
+#[tauri::command]
+async fn pack_search(platform: String, query: String) -> Result<Vec<platforms::PackHit>> {
+    platforms::search(&platform, &query).await
+}
+
+#[tauri::command]
+async fn pack_install(app: AppHandle, platform: String, id: String, version: Option<String>) -> Result<modpack::ImportResult> {
+    let reporter = Reporter::new(&app, "import");
+    let result = platforms::install(&platform, &id, version.as_deref().unwrap_or(""), &reporter).await;
+    reporter.phase("");
+    result
+}
+
+#[tauri::command]
+async fn world_install(app: AppHandle, id: String, source: String, project_id: String, version_id: Option<String>) -> Result<String> {
+    let instance = instances::get(&id)?;
+    let saves = instances::game_dir(&instance)?.join("saves");
+    let reporter = Reporter::new(&app, format!("world:{project_id}"));
+    let result = content::install_world(&source, &project_id, version_id, &instance.minecraft, &saves, &reporter).await;
+    reporter.phase("");
+    result
+}
+
+#[tauri::command]
 async fn hosted_start(app: AppHandle, id: String) -> Result<()> {
     servers::start(app, id).await
 }
@@ -767,6 +882,27 @@ pub fn run() {
             server_ping,
             hosted_list,
             hosted_create,
+            hosted_update,
+            hosted_properties,
+            hosted_properties_save,
+            hosted_worlds,
+            hosted_world_set,
+            hosted_world_delete,
+            hosted_world_import,
+            hosted_world_download,
+            hosted_plugins,
+            hosted_plugin_add,
+            hosted_plugin_remove,
+            hosted_plugin_toggle,
+            hosted_files,
+            hosted_file_read,
+            hosted_file_write,
+            hosted_file_delete,
+            hosted_players,
+            hosted_player_action,
+            world_install,
+            pack_search,
+            pack_install,
             hosted_delete,
             hosted_start,
             hosted_stop,

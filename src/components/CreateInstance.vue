@@ -10,8 +10,9 @@ import ModDetails from "./ModDetails.vue";
 import IconPicker from "./IconPicker.vue";
 import { randomPreset } from "../presets";
 import zipBanner from "../assets/zipclient-banner.jpg";
-import { api, errorText, formatCount, loaderNames, type ImportResult, type Loader, type OptimizePreset, type SearchHit } from "../api";
-import { importFile, importing, importPath, installModpack, type ImportKind } from "../importer";
+import { api, errorText, formatCount, loaderNames, type ImportResult, type Loader, type OptimizePreset, type PackHit, type PackVersion, type SearchHit } from "../api";
+import { importFile, importFolder, importing, importPath, installModpack, installPlatformPack, type ImportKind } from "../importer";
+import { platformIcons, platformNames } from "../brand";
 import { icons } from "../icons";
 import { project } from "../projects";
 import { useApp } from "../stores/app";
@@ -37,7 +38,33 @@ const packView = computed(() => {
     action: { label: "+ Install", busy: installingPack.value === hit.id, disabled: importing.value && installingPack.value !== hit.id },
   };
 });
-const tabs = computed(() => [["new", "Create"], ...(settings.ui.sources.modrinth ? [["modpack", "Modpacks"]] : []), ["import", "Import"]] as ["new" | "modpack" | "import", string][]);
+const tabs = computed(() => [["new", "Create"], ["modpack", "Modpacks"], ["import", "Import"]] as ["new" | "modpack" | "import", string][]);
+type Platform = "modrinth" | "ftb" | "atlauncher" | "technic" | "legacyftb";
+const platforms = computed(() => (["modrinth", "ftb", "atlauncher", "technic", "legacyftb"] as Platform[]).filter((p) => p !== "modrinth" || settings.ui.sources.modrinth));
+const platform = ref<Platform>(settings.ui.sources.modrinth ? "modrinth" : "ftb");
+const platformPacks = ref<PackHit[]>([]);
+const packVersion = ref<Record<string, PackVersion>>({});
+const versionsFor = ref<PackHit | null>(null);
+
+function packSubtitle(hit: PackHit) {
+  const latest = packVersion.value[hit.id] ?? hit.versions[0];
+  return [hit.author && `by ${hit.author}`, hit.downloads ? `${formatCount(hit.downloads)} installs` : "", latest?.minecraft && `Minecraft ${latest.minecraft}`].filter(Boolean).join(" · ");
+}
+
+function pickPackVersion(v: PackVersion) {
+  if (versionsFor.value) packVersion.value = { ...packVersion.value, [versionsFor.value.id]: v };
+  versionsFor.value = null;
+}
+
+async function installFrom(hit: PackHit) {
+  installingPack.value = hit.id;
+  const result = await installPlatformPack(platform.value, hit.id, packVersion.value[hit.id]?.id ?? null);
+  installingPack.value = "";
+  if (result) {
+    emit("close");
+    app.openInstance(result.instance.id);
+  }
+}
 const packMore = ref<Record<string, { loading: boolean; text: string; truncated: boolean }>>({});
 
 async function togglePackMore(hit: SearchHit) {
@@ -164,9 +191,15 @@ async function create() {
 
 async function searchPacks() {
   packsLoading.value = true;
+  const which = platform.value;
   try {
-    const result = await api.search({ source: "modrinth", kind: "modpack", query: query.value, minecraft: "", loader: "", category: "", sort: "relevance", offset: 0, limit: 20 });
-    packs.value = result.hits;
+    if (which === "modrinth") {
+      const result = await api.search({ source: "modrinth", kind: "modpack", query: query.value, minecraft: "", loader: "", category: "", sort: "relevance", offset: 0, limit: 20 });
+      packs.value = result.hits;
+    } else {
+      const found = await api.packSearch(which, query.value);
+      if (which === platform.value) platformPacks.value = found;
+    }
   } catch (e) {
     notify.error("Modpack search failed", errorText(e));
   } finally {
@@ -193,9 +226,11 @@ async function installPack(hit: SearchHit) {
 }
 
 const sources: { kind: ImportKind; name: string; ext: string }[] = [
-  { kind: "curseforge", name: "CurseForge", ext: ".zip modpack" },
-  { kind: "prism", name: "Prism Launcher", ext: ".zip instance" },
+  { kind: "onesix", name: "OneSix", ext: "Prism, MultiMC .zip" },
   { kind: "modrinth", name: "Modrinth", ext: ".mrpack modpack" },
+  { kind: "curseforge", name: "CurseForge", ext: ".zip modpack" },
+  { kind: "technic", name: "Technic", ext: ".zip modpack" },
+  { kind: "ftbapp", name: "FTB App", ext: ".zip or instance.json" },
 ];
 const dragging = ref(false);
 const importPercent = computed(() => Math.round((importProgress.value?.fraction ?? 0) * 100));
@@ -232,8 +267,13 @@ watch(query, () => {
   searchTimer = window.setTimeout(searchPacks, 350);
 });
 
+watch(platform, () => {
+  platformPacks.value = [];
+  searchPacks();
+});
+
 watch(tab, (t) => {
-  if (t === "modpack" && !packs.value.length) searchPacks();
+  if (t === "modpack" && !packs.value.length && !platformPacks.value.length) searchPacks();
 });
 
 onMounted(() => {
@@ -301,8 +341,33 @@ onMounted(() => {
       </div>
     </div>
     <div v-else-if="tab === 'modpack'" class="body">
-      <input v-model="query" class="field pill" placeholder="Search Modrinth modpacks.." />
-      <div class="packs scroll">
+      <div class="platforms">
+        <button v-for="p in platforms" :key="p" class="platform" :class="{ on: platform === p }" :disabled="importing" @click="platform = p">
+          <img :src="platformIcons[p]" alt="" />
+          {{ platformNames[p] }}
+        </button>
+      </div>
+      <input v-model="query" class="field pill" :placeholder="`Search ${platformNames[platform]} modpacks..`" />
+      <div v-if="platform !== 'modrinth'" class="packs scroll">
+        <ModItem
+          v-for="hit in platformPacks"
+          :key="hit.id"
+          :icon="hit.icon"
+          :title="hit.name"
+          :subtitle="packSubtitle(hit)"
+          :description="hit.summary"
+          :busy="installingPack === hit.id"
+          :disabled="importing && installingPack !== hit.id"
+          install-label="+ Install"
+          :version-label="hit.versions.length > 1 ? `v${(packVersion[hit.id] ?? hit.versions[0]).name}` : undefined"
+          :menu="hit.url ? [{ label: 'Open page', run: () => openUrl(hit.url) }] : []"
+          @install="installFrom(hit)"
+          @version="versionsFor = hit"
+        />
+        <div v-if="packsLoading" class="empty"><span class="spinner" /></div>
+        <div v-else-if="!platformPacks.length" class="empty">No modpacks found.</div>
+      </div>
+      <div v-else class="packs scroll">
         <ModItem
           v-for="hit in packs"
           :key="hit.id"
@@ -351,10 +416,22 @@ onMounted(() => {
           <strong>{{ s.name }}</strong>
           <span>{{ s.ext }}</span>
         </button>
+        <button class="import-card" :disabled="importing" @click="finishImport(importFolder())">
+          <strong>Folder</strong>
+          <span>FTB App or OneSix folder</span>
+        </button>
       </div>
       <p class="muted-text">Files are validated and extracted safely into a new instance.</p>
     </div>
     <ModDetails v-if="packView" v-bind="packView" @action="packDetail && installPack(packDetail)" @close="packDetail = null" />
+    <Modal v-if="versionsFor" :title="versionsFor.name" :width="420" @close="versionsFor = null">
+      <div class="pack-versions scroll">
+        <button v-for="v in versionsFor.versions" :key="v.id" class="pack-version" :class="{ on: (packVersion[versionsFor.id] ?? versionsFor.versions[0]).id === v.id }" @click="pickPackVersion(v)">
+          <b>{{ v.name }}</b>
+          <span v-if="v.minecraft">Minecraft {{ v.minecraft }}</span>
+        </button>
+      </div>
+    </Modal>
   </Modal>
 </template>
 
@@ -482,6 +559,10 @@ onMounted(() => {
   margin-top: 6px;
 }
 
+.packs :deep(.mod) {
+  height: auto;
+}
+
 .drop {
   display: flex;
   flex-direction: column;
@@ -567,6 +648,63 @@ onMounted(() => {
   height: 100%;
   background: var(--accent);
   transition: width var(--t-med);
+}
+
+.platforms {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: var(--r-chip);
+  border: 1px solid var(--border);
+  font-size: calc(12px * var(--text-scale, 1));
+  color: var(--text-dim);
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+
+.platform img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+}
+
+.platform.on {
+  background: var(--chip-active);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.pack-versions {
+  padding: 0 16px 16px;
+  max-height: 56vh;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pack-version {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-row);
+  background: var(--panel);
+  font-size: calc(12px * var(--text-scale, 1));
+  text-align: left;
+}
+
+.pack-version span {
+  color: var(--text-dim);
+}
+
+.pack-version.on {
+  background: var(--accent-bg-hover);
 }
 
 .import-grid {

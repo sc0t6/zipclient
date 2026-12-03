@@ -25,7 +25,11 @@ pub enum Format {
     CurseForge,
     Prism(String),
     Zip(String),
+    Technic(String),
+    FtbApp(String),
 }
+
+const FTB_META: [&str; 4] = ["instance.json", "version.json", "folder.jpg", ".ftbapp"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,8 +143,17 @@ pub fn detect(archive: &mut zip::ZipArchive<std::fs::File>) -> Result<Format> {
             }
         }
     }
+    let top = |p: &str| p.is_empty() || (p.ends_with('/') && p.matches('/').count() == 1);
     for name in &names {
         let depth = name.matches('/').count();
+        if depth > 2 {
+            continue;
+        }
+        if let Some(prefix) = name.strip_suffix("bin/modpack.jar").or_else(|| name.strip_suffix("bin/version.json")) {
+            if top(prefix) {
+                return Ok(Format::Technic(prefix.to_string()));
+            }
+        }
         if depth > 1 {
             continue;
         }
@@ -148,12 +161,218 @@ pub fn detect(archive: &mut zip::ZipArchive<std::fs::File>) -> Result<Format> {
             return Ok(Format::Zip(prefix.to_string()));
         }
         if let Some(prefix) = name.strip_suffix("mmc-pack.json").or_else(|| name.strip_suffix("instance.cfg")) {
-            if prefix.is_empty() || prefix.ends_with('/') {
+            if top(prefix) {
                 return Ok(Format::Prism(prefix.to_string()));
             }
         }
+        if let Some(prefix) = name.strip_suffix("instance.json") {
+            if top(prefix) && read_text(archive, name).map(|t| t.contains("mcVersion")).unwrap_or(false) {
+                return Ok(Format::FtbApp(prefix.to_string()));
+            }
+        }
     }
-    Err(Error::msg("Unrecognised archive. Supported: Modrinth .mrpack, CurseForge .zip, Prism Launcher .zip and Zip exports."))
+    Err(Error::msg("Unrecognised archive. Supported: Modrinth .mrpack, CurseForge, OneSix (Prism, MultiMC), Technic, FTB App and Zip exports."))
+}
+
+pub(crate) fn copy_tree(from: &Path, to: &Path, skip: &dyn Fn(&str) -> bool) -> Result<usize> {
+    let mut count = 0;
+    let mut stack = vec![from.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)?.flatten() {
+            let path = entry.path();
+            let relative = path.strip_prefix(from).map_err(|_| Error::msg("Path error"))?.to_string_lossy().replace('\\', "/");
+            if skip(&relative) {
+                continue;
+            }
+            let target = storage::safe_join(to, &relative)?;
+            if entry.file_type()?.is_dir() {
+                std::fs::create_dir_all(&target)?;
+                stack.push(path);
+            } else {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::copy(&path, &target)?;
+                count += 1;
+            }
+        }
+    }
+    Ok(count)
+}
+
+fn ftb_loader(minecraft: &str, value: &str) -> (String, String) {
+    let lower = value.trim().to_ascii_lowercase();
+    if lower.is_empty() || lower == "vanilla" {
+        return ("vanilla".into(), String::new());
+    }
+    let name = ["neoforge", "forge", "fabric", "quilt"].into_iter().find(|n| lower.contains(n)).unwrap_or("vanilla");
+    if name == "vanilla" {
+        return ("vanilla".into(), String::new());
+    }
+    let tail = lower.rsplit_once(name).map(|(_, t)| t).unwrap_or("");
+    let tail = tail.find(|c: char| c.is_ascii_digit()).map(|i| &tail[i..]).unwrap_or("");
+    let tail = tail.strip_prefix(&format!("{minecraft}-")).unwrap_or(tail);
+    loader_from_curseforge(minecraft, &format!("{name}-{tail}"))
+}
+
+fn ftb_template(json: &serde_json::Value) -> Result<Instance> {
+    let minecraft = json["mcVersion"].as_str().unwrap_or("").to_string();
+    if minecraft.is_empty() {
+        return Err(Error::msg("The FTB App instance does not specify a Minecraft version"));
+    }
+    let (loader, loader_version) = ftb_loader(&minecraft, json["modLoader"].as_str().unwrap_or(""));
+    let name = json["name"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("FTB instance").to_string();
+    Ok(Instance {
+        name: name.clone(),
+        minecraft,
+        loader,
+        loader_version,
+        memory_max: json["memory"].as_u64().unwrap_or(0) as u32,
+        memory_min: json["minMemory"].as_u64().unwrap_or(0) as u32,
+        jvm_args: json["jvmArgs"].as_str().unwrap_or("").to_string(),
+        modpack: Some(ModpackInfo {
+            source: "ftb".into(),
+            name,
+            version: json["version"].as_str().unwrap_or("").to_string(),
+            project_id: json["id"].as_u64().map(|v| v.to_string()).unwrap_or_default(),
+        }),
+        ..Default::default()
+    })
+}
+
+fn prism_template(pack: &serde_json::Value, cfg: &HashMap<String, String>) -> Result<Instance> {
+    let components = pack["components"].as_array().cloned().unwrap_or_default();
+    let (mut minecraft, loader, loader_version) = loader_from_prism(&components);
+    if minecraft.is_empty() {
+        minecraft = cfg.get("IntendedVersion").cloned().unwrap_or_default();
+    }
+    if minecraft.is_empty() {
+        return Err(Error::msg("The OneSix instance does not specify a Minecraft version"));
+    }
+    let managed = match cfg.get("ManagedPackType").map(String::as_str) {
+        Some("modrinth") => Some("modrinth"),
+        Some("flame") => Some("curseforge"),
+        _ => None,
+    }
+    .filter(|_| cfg.get("ManagedPack").map(|v| v == "true").unwrap_or(false));
+    let mut instance = Instance {
+        name: cfg.get("name").cloned().unwrap_or_else(|| "OneSix instance".into()),
+        minecraft,
+        loader,
+        loader_version,
+        modpack: managed.map(|source| ModpackInfo {
+            source: source.into(),
+            name: cfg.get("ManagedPackName").cloned().unwrap_or_default(),
+            version: cfg.get("ManagedPackVersionName").cloned().unwrap_or_default(),
+            project_id: cfg.get("ManagedPackID").cloned().unwrap_or_default(),
+        }),
+        ..Default::default()
+    };
+    if cfg.get("OverrideMemory").map(|v| v == "true").unwrap_or(false) {
+        instance.memory_max = cfg.get("MaxMemAlloc").and_then(|v| v.parse().ok()).unwrap_or(0);
+        instance.memory_min = cfg.get("MinMemAlloc").and_then(|v| v.parse().ok()).unwrap_or(0);
+    }
+    if cfg.get("OverrideJavaArgs").map(|v| v == "true").unwrap_or(false) {
+        instance.jvm_args = cfg.get("JvmArgs").cloned().unwrap_or_default();
+    }
+    Ok(instance)
+}
+
+fn technic_profile(archive: &mut zip::ZipArchive<std::fs::File>, prefix: &str) -> Result<serde_json::Value> {
+    if let Ok(text) = read_text(archive, &format!("{prefix}bin/version.json")) {
+        return serde_json::from_str(&text).map_err(|e| Error::msg(format!("Invalid bin/version.json: {e}")));
+    }
+    let index = find_entry(archive, &format!("{prefix}bin/modpack.jar")).ok_or_else(|| Error::msg("This Technic pack has no bin/modpack.jar"))?;
+    let mut bytes = Vec::new();
+    {
+        let mut entry = archive.by_index(index)?;
+        if entry.size() > 128 * 1024 * 1024 {
+            return Err(Error::msg("bin/modpack.jar is unreasonably large"));
+        }
+        entry.read_to_end(&mut bytes)?;
+    }
+    let mut inner = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| Error::msg("bin/modpack.jar is not a valid jar"))?;
+    let mut text = String::new();
+    inner
+        .by_name("version.json")
+        .map_err(|_| Error::msg("This Technic pack has no Minecraft version information"))?
+        .read_to_string(&mut text)?;
+    serde_json::from_str(&text).map_err(|e| Error::msg(format!("Invalid version.json in modpack.jar: {e}")))
+}
+
+pub(crate) async fn technic_template(profile: &serde_json::Value, name: &str) -> Result<Instance> {
+    let id = profile["id"].as_str().unwrap_or("");
+    let minecraft = profile["inheritsFrom"].as_str().map(String::from).unwrap_or_else(|| id.split('-').next().unwrap_or("").to_string());
+    if minecraft.is_empty() {
+        return Err(Error::msg("This Technic pack has no Minecraft version information"));
+    }
+    let libraries: Vec<String> = profile["libraries"].as_array().map(|a| a.iter().filter_map(|l| l["name"].as_str().map(String::from)).collect()).unwrap_or_default();
+    let found = |group: &str| libraries.iter().find_map(|l| l.strip_prefix(group).map(String::from));
+    let (loader, loader_version) = if let Some(v) = found("net.fabricmc:fabric-loader:") {
+        ("fabric".to_string(), v)
+    } else if let Some(v) = found("net.neoforged:neoforge:") {
+        ("neoforge".to_string(), v)
+    } else if let Some(v) = found("net.minecraftforge:forge:").or_else(|| found("net.minecraftforge:minecraftforge:")) {
+        ("forge".to_string(), if v.starts_with(&format!("{minecraft}-")) { v } else { format!("{minecraft}-{v}") })
+    } else if id.to_ascii_lowercase().contains("forge") {
+        let build: String = id.rsplit(['-', 'e']).find(|p| p.matches('.').count() >= 3).unwrap_or("").to_string();
+        let listed = loaders::list("forge", &minecraft).await.unwrap_or_default();
+        let full = listed.into_iter().map(|v| v.version).find(|v| !build.is_empty() && v.contains(&build)).unwrap_or_else(|| format!("{minecraft}-{build}"));
+        ("forge".to_string(), full)
+    } else {
+        ("vanilla".to_string(), String::new())
+    };
+    Ok(Instance {
+        name: if name.trim().is_empty() { "Technic pack".into() } else { name.trim().to_string() },
+        minecraft,
+        loader,
+        loader_version,
+        modpack: Some(ModpackInfo { source: "technic".into(), name: name.trim().to_string(), version: String::new(), project_id: String::new() }),
+        ..Default::default()
+    })
+}
+
+async fn import_folder(path: &Path, reporter: &Reporter) -> Result<ImportResult> {
+    reporter.phase("Reading folder");
+    let mut warnings = Vec::new();
+    let ftb = path.join("instance.json");
+    let ftb_json: Option<serde_json::Value> = std::fs::read_to_string(&ftb).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(|v: &serde_json::Value| v["mcVersion"].is_string());
+    let (template, source, skip): (Instance, PathBuf, &'static [&'static str]) = if let Some(json) = ftb_json {
+        (ftb_template(&json)?, path.to_path_buf(), &FTB_META)
+    } else if path.join("instance.cfg").is_file() || path.join("mmc-pack.json").is_file() {
+        let pack: serde_json::Value = std::fs::read_to_string(path.join("mmc-pack.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let cfg = std::fs::read_to_string(path.join("instance.cfg")).map(|t| parse_cfg(&t)).unwrap_or_default();
+        let game = [".minecraft", "minecraft"].iter().map(|d| path.join(d)).find(|p| p.is_dir()).unwrap_or_else(|| path.join(".minecraft"));
+        (prism_template(&pack, &cfg)?, game, &[])
+    } else {
+        return Err(Error::msg("That folder is not an FTB App or OneSix (Prism, MultiMC) instance"));
+    };
+    let mut instance = instances::create_from(template)?;
+    let result = async {
+        validate_versions(&instance, &mut warnings).await?;
+        let game_dir = instances::game_dir(&instance)?;
+        reporter.phase("Copying instance files");
+        if source.is_dir() {
+            let (from, to) = (source.clone(), game_dir.clone());
+            blocking(move || copy_tree(&from, &to, &|r: &str| skip.contains(&r) || r == "logs" || r == "crash-reports")).await?;
+        } else {
+            warnings.push("The instance contained no game folder".into());
+        }
+        Ok::<(), Error>(())
+    }
+    .await;
+    if let Err(e) = result {
+        cleanup(&instance);
+        return Err(e);
+    }
+    let icon = ["folder.jpg", "icon.png"].iter().map(|n| path.join(n)).find(|p| p.is_file()).and_then(|p| std::fs::read(p).ok()).filter(|b| is_image(b));
+    if let (Some(bytes), Ok(dir)) = (icon, instances::dir(&instance.id)) {
+        if storage::write_bytes_atomic(&dir.join("icon.png"), &bytes).is_ok() {
+            instance.icon = format!("custom:{}", instances::now());
+        }
+    }
+    let _ = instances::save(&instance);
+    Ok(ImportResult { instance, warnings })
 }
 
 fn extract_prefix(archive_path: &Path, prefix: &str, dest: &Path) -> Result<usize> {
@@ -231,6 +450,7 @@ pub fn loader_from_prism(components: &[serde_json::Value]) -> (String, String, S
             "org.quiltmc.quilt-loader" => loader = ("quilt".into(), version),
             "net.minecraftforge" => loader = ("forge".into(), version),
             "net.neoforged" => loader = ("neoforge".into(), version),
+            "com.mumfrey.liteloader" => loader = ("liteloader".into(), version),
             _ => {}
         }
     }
@@ -250,7 +470,7 @@ fn parse_cfg(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
-async fn validate_versions(instance: &Instance, warnings: &mut Vec<String>) -> Result<()> {
+pub(crate) async fn validate_versions(instance: &Instance, warnings: &mut Vec<String>) -> Result<()> {
     install::ensure_vanilla_json(&instance.minecraft)
         .await
         .map_err(|e| Error::msg(format!("Minecraft {} could not be resolved: {}", instance.minecraft, e.0)))?;
@@ -264,13 +484,21 @@ async fn validate_versions(instance: &Instance, warnings: &mut Vec<String>) -> R
     Ok(())
 }
 
-fn cleanup(instance: &Instance) {
+pub(crate) fn cleanup(instance: &Instance) {
     if let Ok(dir) = instances::dir(&instance.id) {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
 
 pub async fn import(path: &Path, reporter: &Reporter) -> Result<ImportResult> {
+    if path.is_dir() {
+        return import_folder(path, reporter).await;
+    }
+    if path.file_name().is_some_and(|n| n == "instance.json" || n == "instance.cfg" || n == "mmc-pack.json") {
+        if let Some(parent) = path.parent() {
+            return import_folder(parent, reporter).await;
+        }
+    }
     reporter.phase("Reading archive");
     let format = detect(&mut open(path)?)?;
     let mut warnings = Vec::new();
@@ -313,38 +541,18 @@ pub async fn import(path: &Path, reporter: &Reporter) -> Result<ImportResult> {
             let mut archive = open(path)?;
             let pack: serde_json::Value = read_text(&mut archive, &format!("{prefix}mmc-pack.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
             let cfg = read_text(&mut archive, &format!("{prefix}instance.cfg")).map(|t| parse_cfg(&t)).unwrap_or_default();
-            let components = pack["components"].as_array().cloned().unwrap_or_default();
-            let (minecraft, loader, loader_version) = loader_from_prism(&components);
-            if minecraft.is_empty() {
-                return Err(Error::msg("The Prism instance does not specify a Minecraft version"));
-            }
-            let managed = match cfg.get("ManagedPackType").map(String::as_str) {
-                Some("modrinth") => Some("modrinth"),
-                Some("flame") => Some("curseforge"),
-                _ => None,
-            }
-            .filter(|_| cfg.get("ManagedPack").map(|v| v == "true").unwrap_or(false));
-            let mut instance = Instance {
-                name: cfg.get("name").cloned().unwrap_or_else(|| "Prism instance".into()),
-                minecraft,
-                loader,
-                loader_version,
-                modpack: managed.map(|source| ModpackInfo {
-                    source: source.into(),
-                    name: cfg.get("ManagedPackName").cloned().unwrap_or_default(),
-                    version: cfg.get("ManagedPackVersionName").cloned().unwrap_or_default(),
-                    project_id: cfg.get("ManagedPackID").cloned().unwrap_or_default(),
-                }),
-                ..Default::default()
-            };
-            if cfg.get("OverrideMemory").map(|v| v == "true").unwrap_or(false) {
-                instance.memory_max = cfg.get("MaxMemAlloc").and_then(|v| v.parse().ok()).unwrap_or(0);
-                instance.memory_min = cfg.get("MinMemAlloc").and_then(|v| v.parse().ok()).unwrap_or(0);
-            }
-            if cfg.get("OverrideJavaArgs").map(|v| v == "true").unwrap_or(false) {
-                instance.jvm_args = cfg.get("JvmArgs").cloned().unwrap_or_default();
-            }
-            instance
+            prism_template(&pack, &cfg)?
+        }
+        Format::FtbApp(prefix) => {
+            let json: serde_json::Value = serde_json::from_str(&read_text(&mut open(path)?, &format!("{prefix}instance.json"))?)
+                .map_err(|e| Error::msg(format!("Invalid FTB App instance.json: {e}")))?;
+            ftb_template(&json)?
+        }
+        Format::Technic(prefix) => {
+            let profile = technic_profile(&mut open(path)?, prefix)?;
+            let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let name = if prefix.is_empty() { stem } else { prefix.trim_end_matches('/').to_string() };
+            technic_template(&profile, &name).await?
         }
         Format::Zip(prefix) => {
             let mut parsed: Instance = serde_json::from_str(&read_text(&mut open(path)?, &format!("{prefix}{}", instances::EXPORT_MANIFEST))?)
@@ -477,13 +685,53 @@ async fn finish_import(path: &Path, format: &Format, instance: &mut Instance, re
             let (a, g, p) = (archive_path.clone(), game_dir.clone(), format!("{prefix}minecraft/"));
             blocking(move || extract_prefix(&a, &p, &g)).await?;
         }
+        Format::Technic(prefix) | Format::FtbApp(prefix) => {
+            reporter.phase("Copying instance files");
+            let skip: Vec<String> = if matches!(format, Format::Technic(_)) {
+                vec![format!("{prefix}bin/")]
+            } else {
+                FTB_META.iter().map(|m| format!("{prefix}{m}")).collect()
+            };
+            let (a, g, p) = (archive_path.clone(), game_dir.clone(), prefix.clone());
+            blocking(move || extract_except(&a, &p, &g, &skip)).await?;
+        }
     }
     Ok(())
 }
 
+fn extract_except(archive_path: &Path, prefix: &str, dest: &Path, skip: &[String]) -> Result<usize> {
+    let mut archive = open(archive_path)?;
+    let mut count = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        let Some(enclosed) = entry.enclosed_name() else {
+            return Err(Error::msg(format!("Archive contains an unsafe path: {}", entry.name())));
+        };
+        let name = enclosed.to_string_lossy().replace('\\', "/");
+        if skip.iter().any(|s| name == *s || (s.ends_with('/') && name.starts_with(s.as_str()))) {
+            continue;
+        }
+        let Some(relative) = name.strip_prefix(prefix) else { continue };
+        if relative.is_empty() {
+            continue;
+        }
+        let target = storage::safe_join(dest, relative)?;
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::io::copy(&mut entry, &mut std::fs::File::create(&target)?)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 const ICON_LIMIT: usize = 2 * 1024 * 1024;
 
-fn is_image(bytes: &[u8]) -> bool {
+pub(crate) fn is_image(bytes: &[u8]) -> bool {
     bytes.len() <= ICON_LIMIT
         && (bytes.starts_with(&[0x89, b'P', b'N', b'G'])
             || bytes.starts_with(&[0xFF, 0xD8])
@@ -504,6 +752,8 @@ fn archive_icon(path: &Path, format: &Format) -> Option<Vec<u8>> {
             ["png", "jpg", "jpeg", "webp", "gif"].iter().map(|ext| format!("{prefix}{key}.{ext}")).collect()
         }
         Format::Mrpack | Format::CurseForge => vec!["icon.png".into()],
+        Format::FtbApp(prefix) => vec![format!("{prefix}folder.jpg"), format!("{prefix}icon.png")],
+        Format::Technic(prefix) => vec![format!("{prefix}icon.png"), format!("{prefix}logo.png")],
     };
     candidates.iter().find_map(|name| {
         let index = find_entry(&archive, name)?;
@@ -651,6 +901,42 @@ mod tests {
         assert_eq!(loader_from_prism(&comps), ("1.20.1".into(), "forge".into(), "1.20.1-47.2.0".into()));
         let comps = vec![json!({"uid":"net.minecraft","version":"1.21.1"}), json!({"uid":"org.quiltmc.quilt-loader","version":"0.27.1"})];
         assert_eq!(loader_from_prism(&comps).1, "quilt");
+    }
+
+    #[test]
+    fn detects_technic_and_ftb() {
+        let (_d, p) = make_zip(&[("bin/modpack.jar", b"x"), ("mods/a.jar", b"")]);
+        assert_eq!(detect(&mut open(&p).unwrap()).unwrap(), Format::Technic(String::new()));
+        let (_d, p) = make_zip(&[("Tekkit/bin/version.json", b"{}"), ("Tekkit/config/a.cfg", b"")]);
+        assert_eq!(detect(&mut open(&p).unwrap()).unwrap(), Format::Technic("Tekkit/".into()));
+        let (_d, p) = make_zip(&[("instance.json", br#"{"mcVersion":"1.20.1","modLoader":"forge-47.2.0"}"#), ("mods/a.jar", b"")]);
+        assert_eq!(detect(&mut open(&p).unwrap()).unwrap(), Format::FtbApp(String::new()));
+        let (_d, p) = make_zip(&[("zip-instance.json", b"{}")]);
+        assert_eq!(detect(&mut open(&p).unwrap()).unwrap(), Format::Zip(String::new()));
+    }
+
+    #[test]
+    fn ftb_and_technic_templates() {
+        let t = ftb_template(&json!({"name":"FTB Skies","version":"1.6.1","mcVersion":"1.19.2","modLoader":"forge-43.2.8","memory":6144,"id":5})).unwrap();
+        assert_eq!((t.minecraft.as_str(), t.loader.as_str(), t.loader_version.as_str(), t.memory_max), ("1.19.2", "forge", "1.19.2-43.2.8", 6144));
+        assert_eq!(ftb_loader("1.21.1", "neoforge-21.1.77"), ("neoforge".into(), "21.1.77".into()));
+        assert_eq!(ftb_loader("1.20.1", "net.fabricmc:fabric-loader:0.15.0"), ("fabric".into(), "0.15.0".into()));
+        assert_eq!(ftb_loader("1.20.1", ""), ("vanilla".into(), String::new()));
+        let profile = json!({"id":"1.7.10-Forge10.13.4.1614-1.7.10","inheritsFrom":"1.7.10","libraries":[{"name":"net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10"}]});
+        let t = tokio::runtime::Runtime::new().unwrap().block_on(technic_template(&profile, "Tekkit")).unwrap();
+        assert_eq!((t.minecraft.as_str(), t.loader.as_str(), t.loader_version.as_str()), ("1.7.10", "forge", "1.7.10-10.13.4.1614-1.7.10"));
+        let profile = json!({"id":"fabric-1.20.1","inheritsFrom":"1.20.1","libraries":[{"name":"net.fabricmc:fabric-loader:0.15.7"}]});
+        let t = tokio::runtime::Runtime::new().unwrap().block_on(technic_template(&profile, "P")).unwrap();
+        assert_eq!((t.loader.as_str(), t.loader_version.as_str()), ("fabric", "0.15.7"));
+    }
+
+    #[test]
+    fn onesix_without_components() {
+        let mut cfg = HashMap::new();
+        cfg.insert("IntendedVersion".to_string(), "1.7.10".to_string());
+        cfg.insert("name".to_string(), "Old".to_string());
+        let t = prism_template(&json!({}), &cfg).unwrap();
+        assert_eq!((t.minecraft.as_str(), t.loader.as_str()), ("1.7.10", "vanilla"));
     }
 
     #[test]

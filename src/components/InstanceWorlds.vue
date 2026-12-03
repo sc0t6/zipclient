@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { api, errorText, type Instance, type World } from "../api";
+import { onMounted, reactive, ref } from "vue";
+import ContentBrowser from "./ContentBrowser.vue";
+import { api, errorText, type ContentVersion, type Instance, type SearchHit, type World } from "../api";
 import { useNotify } from "../stores/notify";
 
 const props = defineProps<{ instance: Instance }>();
@@ -8,6 +9,24 @@ const emit = defineEmits<{ datapacks: [folder: string] }>();
 const notify = useNotify();
 const worlds = ref<World[]>([]);
 const loaded = ref(false);
+const mode = ref<"installed" | "browse">("installed");
+const busy = reactive<Record<string, boolean>>({});
+const added = ref(new Map<string, { versionId: string; version: string }>());
+const notes = { modrinth: "Modrinth does not host worlds. Switch the source to CurseForge to browse maps." };
+
+async function install(hit: SearchHit, version: ContentVersion | null) {
+  busy[hit.id] = true;
+  try {
+    const folder = await api.installWorld(props.instance.id, hit.source, hit.id, version?.id ?? null);
+    added.value = new Map(added.value).set(hit.id, { versionId: version?.id ?? "", version: version?.versionNumber ?? "" });
+    notify.success("World added", `${hit.title} is in saves/${folder}. Open Singleplayer to play it.`);
+    await load();
+  } catch (e) {
+    notify.error(`Could not add ${hit.title}`, errorText(e));
+  } finally {
+    busy[hit.id] = false;
+  }
+}
 
 async function load() {
   try {
@@ -33,8 +52,13 @@ onMounted(load);
 
 <template>
   <div class="pane">
+    <ContentBrowser v-if="mode === 'browse'" kind="world" :minecraft="instance.minecraft" :installed="added" :busy="busy" :notes="notes" placeholder="Search worlds and maps.." @install="install">
+      <template #back><button class="btn" @click="mode = 'installed'">‹ Worlds</button></template>
+    </ContentBrowser>
+    <template v-else>
     <div class="toolbar">
       <span class="muted grow">{{ worlds.length }} world{{ worlds.length === 1 ? "" : "s" }}</span>
+      <button class="btn primary" @click="mode = 'browse'">+ Browse</button>
       <button class="btn" @click="load">Refresh</button>
       <button class="btn" @click="api.openInstanceFolder(instance.id, 'saves')">Open saves folder</button>
     </div>
@@ -55,7 +79,8 @@ onMounted(load);
         <button class="btn" @click="api.openInstanceFolder(instance.id, `saves/${w.folder}`)">Open folder</button>
       </div>
     </div>
-    <div v-else-if="loaded" class="empty">No worlds yet. Create one in game and it shows up here.</div>
+    <div v-else-if="loaded" class="empty">No worlds yet. Create one in game, or browse maps from CurseForge.</div>
+    </template>
   </div>
 </template>
 

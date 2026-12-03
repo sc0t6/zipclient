@@ -4,14 +4,22 @@ import { api, errorText, type ImportResult } from "./api";
 import { useApp } from "./stores/app";
 import { useNotify } from "./stores/notify";
 
-export type ImportKind = "curseforge" | "prism" | "modrinth" | "any";
+export type ImportKind = "curseforge" | "onesix" | "modrinth" | "technic" | "ftbapp" | "any";
 
 const filters: Record<ImportKind, { name: string; extensions: string[] }[]> = {
   curseforge: [{ name: "CurseForge modpack", extensions: ["zip"] }],
-  prism: [{ name: "Prism Launcher instance", extensions: ["zip"] }],
+  onesix: [{ name: "OneSix instance (Prism, MultiMC)", extensions: ["zip"] }],
   modrinth: [{ name: "Modrinth modpack", extensions: ["mrpack"] }],
+  technic: [{ name: "Technic modpack", extensions: ["zip"] }],
+  ftbapp: [{ name: "FTB App instance", extensions: ["zip", "json"] }],
   any: [{ name: "Modpacks and instances", extensions: ["zip", "mrpack"] }],
 };
+
+export async function importFolder(): Promise<ImportResult | null> {
+  const path = await open({ multiple: false, directory: true });
+  if (!path || typeof path !== "string") return null;
+  return importPath(path);
+}
 
 export const importing = ref(false);
 
@@ -43,6 +51,20 @@ export async function importPath(path: string): Promise<ImportResult | null> {
     return result;
   } catch (e) {
     useNotify().error("Import failed", errorText(e));
+    return null;
+  } finally {
+    importing.value = false;
+  }
+}
+
+export async function installPlatformPack(platform: string, id: string, version: string | null): Promise<ImportResult | null> {
+  importing.value = true;
+  try {
+    const result = await api.packInstall(platform, id, version);
+    report(result);
+    return result;
+  } catch (e) {
+    useNotify().error("Modpack install failed", errorText(e));
     return null;
   } finally {
     importing.value = false;
