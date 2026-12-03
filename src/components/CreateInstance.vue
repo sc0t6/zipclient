@@ -310,7 +310,7 @@ onMounted(() => {
           <div class="grow">
             <b>Optimized Mode</b>
             <small v-if="!optimized">Use the launcher defaults for memory and JVM arguments.</small>
-            <small v-else-if="preset">{{ gb(preset.memoryMax) }} of {{ gb(preset.systemMb) }} RAM · G1 garbage collector tuned for Java {{ preset.javaMajor }} and {{ loaderNames[loader] }}</small>
+            <small v-else-if="preset">{{ preset.tier }} PC · {{ gb(preset.memoryMax) }} of {{ gb(preset.systemMb) }} RAM · {{ preset.gc }} tuned for Java {{ preset.javaMajor }} and {{ loaderNames[loader] }}</small>
             <small v-else>Checking this Minecraft version, loader and your system..</small>
           </div>
           <Toggle v-model="optimized" label="Optimized Mode" />

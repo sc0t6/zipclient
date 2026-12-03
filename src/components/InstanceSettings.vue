@@ -101,7 +101,7 @@ async function applyOptimized() {
     form.memoryMax = preset.memoryMax;
     form.memoryMin = preset.memoryMin;
     form.jvmArgs = preset.jvmArgs;
-    notify.success("Optimized Mode applied", `${preset.memoryMax} MB RAM and tuned JVM arguments for Java ${preset.javaMajor}.`);
+    notify.success("Optimized Mode applied", `${preset.tier} PC: ${preset.memoryMax} MB RAM and ${preset.gc} tuned for Java ${preset.javaMajor}.`);
   } catch (e) {
     notify.error("Could not optimize", errorText(e));
   } finally {
@@ -178,7 +178,7 @@ onMounted(async () => {
       <div class="row between">
         <div>
           <h4>Optimized Mode</h4>
-          <div class="note">Pick memory and JVM arguments for this version, loader and your RAM.</div>
+          <div class="note">Pick memory and JVM arguments for this version, loader and your PC, from Potato to Extreme.</div>
         </div>
         <button class="btn primary" :disabled="optimizing" @click="applyOptimized"><span v-if="optimizing" class="spinner" />Apply</button>
       </div>

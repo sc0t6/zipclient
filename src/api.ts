@@ -320,6 +320,8 @@ export interface OptimizePreset {
   jvmArgs: string;
   javaMajor: number;
   systemMb: number;
+  tier: string;
+  gc: string;
 }
 
 export interface UpdateStatus {

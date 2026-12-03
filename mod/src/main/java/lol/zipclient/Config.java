@@ -23,6 +23,10 @@ public final class Config {
     public boolean textShadow = true;
     public float uiScale = 1f;
     public boolean fastRender = true;
+    public String profile = "auto";
+    public boolean backgroundFps = true;
+    public boolean particleLimit = true;
+    public boolean blockCulling = true;
     public Map<String, ModuleConfig> modules = new LinkedHashMap<>();
     public Map<String, String> boostBackup;
 

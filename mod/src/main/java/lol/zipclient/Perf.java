@@ -1,0 +1,277 @@
+package lol.zipclient;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import lol.zipclient.platform.Video;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.OptionInstance;
+import net.minecraft.client.Options;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.TheEndPortalBlockEntity;
+
+public final class Perf {
+    public enum Tier {
+        POTATO("Potato", 15, 40, 24, 16),
+        LOW("Low", 20, 100, 32, 24),
+        MID("Mid", 30, 250, 48, 0),
+        HIGH("High", 30, 800, 0, 0),
+        EXTREME("Extreme", 30, 0, 0, 0);
+
+        public final String label;
+        public final int backgroundFps;
+        public final int particlesPerTick;
+        public final int blockEntityDistance;
+        public final int particleDistance;
+
+        Tier(String label, int backgroundFps, int particlesPerTick, int blockEntityDistance, int particleDistance) {
+            this.label = label;
+            this.backgroundFps = backgroundFps;
+            this.particlesPerTick = particlesPerTick;
+            this.blockEntityDistance = blockEntityDistance;
+            this.particleDistance = particleDistance;
+        }
+    }
+
+    public static final String[] PROFILES = {"Auto", "Potato", "Low", "Mid", "High", "Extreme"};
+    private static final String[] KNOWN = {
+            "sodium", "lithium", "ferritecore", "immediatelyfast", "entityculling", "moreculling", "badoptimizations",
+            "modernfix", "dynamic_fps", "c2me", "scalablelux", "krypton", "iris", "noisium", "asyncparticles", "threadtweak"
+    };
+    private static final Map<String, Object[]> VIDEO = new LinkedHashMap<>();
+
+    static {
+        VIDEO.put("render", new Object[]{6, 8, 12, 16, 24});
+        VIDEO.put("simulation", new Object[]{5, 6, 8, 10, 12});
+        VIDEO.put("graphics", new Object[]{"FAST", "FAST", "FANCY", "FANCY", "FANCY"});
+        VIDEO.put("clouds", new Object[]{"OFF", "OFF", "FAST", "FANCY", "FANCY"});
+        VIDEO.put("cloudRange", new Object[]{32, 32, 64, 96, 128});
+        VIDEO.put("particles", new Object[]{"MINIMAL", "DECREASED", "DECREASED", "ALL", "ALL"});
+        VIDEO.put("shadows", new Object[]{false, false, true, true, true});
+        VIDEO.put("smooth", new Object[]{false, false, true, true, true});
+        VIDEO.put("blend", new Object[]{0, 1, 2, 3, 5});
+        VIDEO.put("mipmaps", new Object[]{0, 2, 4, 4, 4});
+        VIDEO.put("entities", new Object[]{0.5, 0.75, 1.0, 1.25, 1.5});
+        VIDEO.put("blur", new Object[]{0, 0, 3, 5, 5});
+        VIDEO.put("leaves", new Object[]{false, false, true, true, true});
+        VIDEO.put("transparency", new Object[]{false, false, false, false, false});
+        VIDEO.put("weather", new Object[]{3, 5, 8, 10, 10});
+    }
+
+    private static List<String> detected;
+    private static Tier auto;
+    private static String hardware = "";
+    private static int spawned;
+    private static double px;
+    private static double py;
+    private static double pz;
+    private static boolean inWorld;
+    private static boolean probed;
+
+    private Perf() {
+    }
+
+    public static List<String> detected() {
+        if (detected == null) {
+            List<String> out = new ArrayList<>();
+            for (String id : KNOWN) {
+                FabricLoader.getInstance().getModContainer(id).ifPresent(c -> out.add(c.getMetadata().getName()));
+            }
+            detected = out;
+        }
+        return detected;
+    }
+
+    public static int profile() {
+        String p = ZipClient.config().profile;
+        for (int i = 1; i < PROFILES.length; i++) if (PROFILES[i].equalsIgnoreCase(p)) return i;
+        return 0;
+    }
+
+    public static void setProfile(int index) {
+        ZipClient.config().profile = PROFILES[Math.max(0, Math.min(index, PROFILES.length - 1))].toLowerCase(Locale.ROOT);
+        if (applied()) apply();
+    }
+
+    public static Tier tier() {
+        int p = profile();
+        if (p > 0) return Tier.values()[p - 1];
+        return auto == null ? Tier.MID : auto;
+    }
+
+    public static Tier auto() {
+        detect();
+        return auto == null ? Tier.MID : auto;
+    }
+
+    public static String hardware() {
+        detect();
+        return hardware;
+    }
+
+    private static void detect() {
+        if (probed) return;
+        probed = true;
+        String gpu;
+        try {
+            gpu = Video.gpu();
+        } catch (RuntimeException | LinkageError e) {
+            gpu = null;
+        }
+        int cores = Runtime.getRuntime().availableProcessors();
+        long heap = Runtime.getRuntime().maxMemory() >> 20;
+        int g = gpu == null || gpu.isBlank() ? 2 : gpuScore(gpu.toLowerCase(Locale.ROOT));
+        int c = cores <= 2 ? 0 : cores <= 4 ? 1 : cores <= 6 ? 2 : cores <= 10 ? 3 : 4;
+        int m = heap < 1400 ? 0 : heap < 2000 ? 1 : heap < 3000 ? 2 : heap < 5000 ? 3 : 4;
+        auto = Tier.values()[Math.min(g, Math.min(c, m))];
+        String name = gpu == null || gpu.isBlank() ? "" : gpu.replaceAll("\\(R\\)|\\(TM\\)|\\(tm\\)|/PCIe/SSE2|/PCIe|NVIDIA |AMD |Intel ", "").replaceAll("\\s+", " ").trim() + " · ";
+        hardware = name + cores + " threads · " + String.format(Locale.ROOT, "%.1f", heap / 1024.0) + " GB for Minecraft";
+    }
+
+    static int gpuScore(String g) {
+        if (has(g, "llvmpipe", "softpipe", "swiftshader", "microsoft basic", "gdi generic", "software", "mali", "adreno", "powervr")) return 0;
+        if (g.contains("rtx")) return has(g, "rtx 5", "rtx 40", "rtx 3080", "rtx 3090", "rtx 6000") ? 4 : 3;
+        if (g.contains("gtx")) {
+            if (has(g, "gtx 1080", "gtx 1070", "gtx titan")) return 3;
+            if (has(g, "gtx 16", "gtx 10", "gtx 9")) return 2;
+            return 1;
+        }
+        if (has(g, "titan", "quadro")) return 3;
+        if (has(g, " mx", "geforce gt ", "geforce 9", "geforce 8", "geforce 7", "geforce 6")) return 1;
+        if (g.contains("radeon") || g.contains("amd")) {
+            if (has(g, "rx 9", "rx 7", "rx 68", "rx 69")) return 4;
+            if (has(g, "rx 67", "rx 66", "rx 57", "rx 56", "vega 64", "vega 56", "radeon vii")) return 3;
+            if (has(g, "rx 6", "rx 5", "rx 4", "880m", "890m", "780m", "760m", "680m", "660m")) return 2;
+            if (has(g, "radeon(tm) graphics", "radeon graphics")) return 2;
+            return 1;
+        }
+        if (g.contains("intel")) {
+            if (has(g, "arc(tm) a7", "arc a7", "arc(tm) b", "arc b", "arc(tm) a5", "arc a5")) return 3;
+            return has(g, "arc", "iris xe", "iris(r) xe") ? 2 : 1;
+        }
+        if (g.contains("apple")) return has(g, " max", " ultra", " pro") ? 4 : 3;
+        return 2;
+    }
+
+    private static boolean has(String s, String... parts) {
+        for (String p : parts) if (s.contains(p)) return true;
+        return false;
+    }
+
+    public static void tick(Minecraft mc) {
+        spawned = 0;
+        Player p = mc.player;
+        inWorld = p != null;
+        if (p != null) {
+            px = p.getX();
+            py = p.getEyeY();
+            pz = p.getZ();
+        }
+        if (!probed && mc.level != null) detect();
+    }
+
+    public static int fps(int limit) {
+        if (!ZipClient.config().backgroundFps) return limit;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.isWindowActive()) return limit;
+        return Math.min(limit, tier().backgroundFps);
+    }
+
+    public static boolean particle(double x, double y, double z) {
+        if (!ZipClient.config().particleLimit || !inWorld) return true;
+        Tier t = tier();
+        if (t.particleDistance > 0) {
+            double dx = x - px, dy = y - py, dz = z - pz;
+            if (dx * dx + dy * dy + dz * dz > t.particleDistance * t.particleDistance) return false;
+        }
+        return t.particlesPerTick <= 0 || ++spawned <= t.particlesPerTick;
+    }
+
+    public static boolean hidden(BlockEntity be) {
+        if (!inWorld || !ZipClient.config().blockCulling) return false;
+        int d = tier().blockEntityDistance;
+        if (d <= 0 || be instanceof BeaconBlockEntity || be instanceof TheEndPortalBlockEntity) return false;
+        BlockPos pos = be.getBlockPos();
+        double dx = pos.getX() + 0.5 - px, dy = pos.getY() + 0.5 - py, dz = pos.getZ() + 0.5 - pz;
+        return dx * dx + dy * dy + dz * dz > d * d;
+    }
+
+    public static boolean applied() {
+        return ZipClient.config().boostBackup != null;
+    }
+
+    private static Map<String, OptionInstance<?>> options(Options o) {
+        Map<String, OptionInstance<?>> map = new LinkedHashMap<>();
+        map.put("render", o.renderDistance());
+        map.put("simulation", o.simulationDistance());
+        map.put("clouds", o.cloudStatus());
+        map.put("particles", o.particles());
+        map.put("shadows", o.entityShadows());
+        map.put("smooth", o.ambientOcclusion());
+        map.put("blend", o.biomeBlendRadius());
+        map.put("mipmaps", o.mipmapLevels());
+        map.put("entities", o.entityDistanceScaling());
+        map.put("blur", o.menuBackgroundBlurriness());
+        Video.options(o, map);
+        return map;
+    }
+
+    public static void apply() {
+        Minecraft mc = Minecraft.getInstance();
+        Options o = mc.options;
+        Config c = ZipClient.config();
+        Map<String, String> backup = c.boostBackup == null ? new LinkedHashMap<>() : c.boostBackup;
+        int level = tier().ordinal();
+        Map<String, OptionInstance<?>> map = options(o);
+        for (Map.Entry<String, OptionInstance<?>> e : map.entrySet()) {
+            Object current = e.getValue().get();
+            backup.putIfAbsent(e.getKey(), current instanceof Enum<?> en ? en.name() : String.valueOf(current));
+        }
+        for (Map.Entry<String, OptionInstance<?>> e : map.entrySet()) {
+            Object[] values = VIDEO.get(e.getKey());
+            if (values != null) set(e.getValue(), values[level]);
+        }
+        o.save();
+        c.boostBackup = backup;
+        c.save();
+    }
+
+    public static void undo() {
+        Config c = ZipClient.config();
+        Map<String, String> b = c.boostBackup;
+        if (b == null) return;
+        Options o = Minecraft.getInstance().options;
+        Map<String, OptionInstance<?>> map = options(o);
+        for (Map.Entry<String, OptionInstance<?>> e : map.entrySet()) {
+            String value = b.get(e.getKey());
+            if (value != null) set(e.getValue(), value);
+        }
+        o.save();
+        c.boostBackup = null;
+        c.save();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void set(OptionInstance option, Object value) {
+        try {
+            Object current = option.get();
+            Object v = value;
+            if (current instanceof Enum<?> en) v = Enum.valueOf((Class) en.getDeclaringClass(), String.valueOf(value));
+            else if (value instanceof String s && current instanceof Integer) v = Integer.valueOf(s);
+            else if (value instanceof String s && current instanceof Double) v = Double.valueOf(s);
+            else if (value instanceof String s && current instanceof Boolean) v = Boolean.valueOf(s);
+            else if (value instanceof Number n && current instanceof Double) v = n.doubleValue();
+            else if (value instanceof Number n && current instanceof Integer) v = n.intValue();
+            if (v.getClass() != current.getClass() && !(current instanceof Enum<?>)) return;
+            option.set(v);
+        } catch (RuntimeException e) {
+            ZipClient.LOG.warn("Could not set video option", e);
+        }
+    }
+}

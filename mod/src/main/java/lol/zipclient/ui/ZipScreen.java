@@ -6,8 +6,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
-import lol.zipclient.Boost;
 import lol.zipclient.Config;
+import lol.zipclient.Perf;
 import lol.zipclient.ZipClient;
 import lol.zipclient.hud.Hud;
 import lol.zipclient.hud.Module;
@@ -518,26 +518,43 @@ public class ZipScreen extends BaseScreen {
         yy += rowH + 12;
 
         yy = section(g, t, x, yy, "PERFORMANCE");
-        List<String> found = Boost.detected();
-        float perfH = rowH + 30;
-        card(g, t, x, yy, w, perfH, null, false);
-        rowLabel(g, t, x, yy, w, 0, "FPS boost", Boost.active() ? "On. Undo puts your old video settings back." : "Lower shadows, particles and clouds. Safe with Sodium.");
-        Component label = Draw.ui(Boost.active() ? "Undo" : "Apply", Draw.SEMI);
+        Perf.Tier tier = Perf.tier();
+        int profile = Perf.profile();
+        float profH = rowH + 44;
+        card(g, t, x, yy, w, profH + rowH, null, false);
+        rowLabel(g, t, x, yy, w, 0, "Profile", profile == 0 ? "Auto picked " + Perf.auto().label + " for this PC." : "Tuned for " + tier.label + " PCs.");
+        segmentedLeft(g, t, x + 12, yy + rowH, Perf.PROFILES, profile, Perf::setProfile, "s-profile");
+        lines(g, Perf.hardware(), Draw.SMALL, x + 12, yy + rowH + 24, w - 24, t.faint(), 1, 1f);
+        yy += profH;
+        rowLabel(g, t, x, yy, w, 1, "Video settings", Perf.applied() ? "Set for " + tier.label + ". Undo puts yours back." : "Render distance, graphics and more for " + tier.label + ".");
+        Component label = Draw.ui(Perf.applied() ? "Undo" : "Apply", Draw.SEMI);
         float lw = Draw.width(label) + 22;
-        button(g, t, label, x + w - 12 - lw, yy + rowH / 2f - 8, lw, 16, !Boost.active(), "s-boost", () -> {
-            if (Boost.active()) Boost.undo();
-            else Boost.apply();
+        button(g, t, label, x + w - 12 - lw, yy + rowH / 2f - 8, lw, 16, !Perf.applied(), "s-boost", () -> {
+            if (Perf.applied()) Perf.undo();
+            else Perf.apply();
         });
-        String mods = found.isEmpty() ? "No optimization mods found. Sodium and Lithium help the most." : "Working with " + String.join(", ", found) + ".";
-        lines(g, mods, Draw.SMALL, x + 12, yy + rowH + 2, w - 24, t.muted(), 2, 1f);
-        yy += perfH;
+        yy += rowH + 8;
+
+        int rows = FAST_RENDER ? 4 : 3;
+        card(g, t, x, yy, w, rowH * rows, null, false);
+        rowLabel(g, t, x, yy, w, 0, "Background FPS", "Caps FPS at " + tier.backgroundFps + " when you tab out.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.backgroundFps, "s-bgfps", () -> c.backgroundFps = !c.backgroundFps);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 1, "Particle limit", tier.particlesPerTick > 0 ? "Up to " + tier.particlesPerTick + " new particles a tick" + (tier.particleDistance > 0 ? ", none past " + tier.particleDistance + " blocks." : ".") : "No limit on " + tier.label + ".");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.particleLimit, "s-particles", () -> c.particleLimit = !c.particleLimit);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 2, "Block entity culling", tier.blockEntityDistance > 0 ? "Hides chests, signs and heads past " + tier.blockEntityDistance + " blocks." : "Off on " + tier.label + ". Pick Mid or lower to use it.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.blockCulling, "s-blocks", () -> c.blockCulling = !c.blockCulling);
+        yy += rowH;
         if (FAST_RENDER) {
-            yy += 8;
-            card(g, t, x, yy, w, rowH, null, false);
-            rowLabel(g, t, x, yy, w, 0, "Fast rendering", "Skips extra GPU work each frame. Restart to fully apply.");
+            rowLabel(g, t, x, yy, w, 3, "Fast rendering", "Skips extra GPU work each frame. Restart to fully apply.");
             toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.fastRender, "s-fast", () -> c.fastRender = !c.fastRender);
             yy += rowH;
         }
+        List<String> found = Perf.detected();
+        String mods = found.isEmpty() ? "No optimization mods found. Sodium and Lithium help the most." : "Working with " + String.join(", ", found) + ".";
+        lines(g, mods, Draw.SMALL, x + 12, yy + 8, w - 24, t.muted(), 2, 1f);
+        yy += 30;
         return yy - y;
     }
 

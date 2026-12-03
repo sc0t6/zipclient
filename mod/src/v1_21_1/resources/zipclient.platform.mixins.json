@@ -2,6 +2,6 @@
   "required": true,
   "package": "lol.zipclient.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["PlayerTabOverlayMixin", "NametagMixin", "GuiMixin", "BossOverlayMixin"],
+  "client": ["PlayerTabOverlayMixin", "NametagMixin", "GuiMixin", "BossOverlayMixin", "FpsMixin", "BlockEntityCullMixin"],
   "injectors": { "defaultRequire": 1 }
 }

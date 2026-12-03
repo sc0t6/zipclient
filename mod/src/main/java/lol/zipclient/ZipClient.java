@@ -45,6 +45,7 @@ public class ZipClient implements ClientModInitializer {
     }
 
     private static void tick(Minecraft mc) {
+        Perf.tick(mc);
         if (mc.player != null) Hud.tick(mc);
         while (menuKey.consumeClick()) {
             if (Gfx.screen() == null) Gfx.open(new ZipScreen(null));
