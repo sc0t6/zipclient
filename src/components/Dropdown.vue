@@ -210,6 +210,8 @@ onUnmounted(close);
   display: flex;
   flex-direction: column;
   background: var(--panel);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--border-soft);
   border-radius: var(--r-row);
   box-shadow: var(--shadow-pop), inset 0 1px 0 var(--hairline);

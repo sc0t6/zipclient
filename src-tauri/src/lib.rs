@@ -655,6 +655,17 @@ async fn hosted_plugin_toggle(id: String, file: String, enabled: bool) -> Result
 }
 
 #[tauri::command]
+async fn hosted_software_versions(id: String, software: String) -> Result<Vec<servers::SoftwareVersion>> {
+    let minecraft = blocking(move || servers::hosted_list().into_iter().find(|s| s.id == id).map(|s| s.minecraft).ok_or_else(|| Error::msg("Server not found"))).await?;
+    servers::software_versions(&minecraft, &software).await
+}
+
+#[tauri::command]
+async fn hosted_install_software(app: AppHandle, id: String, software: String, version: String, clean: bool) -> Result<servers::HostedServer> {
+    servers::install_software(&app, &id, &software, &version, clean).await
+}
+
+#[tauri::command]
 async fn hosted_files(id: String, path: String) -> Result<Vec<servers::ServerFile>> {
     blocking(move || servers::files(&id, &path)).await
 }
@@ -894,6 +905,8 @@ pub fn run() {
             hosted_plugin_add,
             hosted_plugin_remove,
             hosted_plugin_toggle,
+            hosted_software_versions,
+            hosted_install_software,
             hosted_files,
             hosted_file_read,
             hosted_file_write,

@@ -8,8 +8,11 @@ import {
   api,
   errorText,
   formatBytes,
+  softwareInfo,
   type ContentVersion,
   type HostedServer,
+  type ServerSoftware,
+  type SoftwareVersion,
   type PlayerAction,
   type SearchHit,
   type ServerFile,
@@ -18,6 +21,7 @@ import {
   type ServerWorld,
   type World,
 } from "../api";
+import { softwareIcons } from "../brand";
 import { useApp } from "../stores/app";
 import { useNotify } from "../stores/notify";
 
@@ -26,17 +30,26 @@ const emit = defineEmits<{ back: []; start: []; stop: []; updated: [server: Host
 const app = useApp();
 const notify = useNotify();
 
-type Tab = "console" | "players" | "world" | "plugins" | "files" | "config" | "settings";
-const tabs: [Tab, string][] = [
+type Tab = "console" | "players" | "world" | "plugins" | "loader" | "files" | "config" | "settings";
+const software = computed(() => softwareInfo.find((s) => s.id === props.server.software) ?? softwareInfo[0]);
+const contentKind = computed(() => (software.value.content === "mods" ? "servermod" : "plugin"));
+const contentWord = computed(() => (software.value.content === "mods" ? "mod" : "plugin"));
+const tabs = computed<[Tab, string][]>(() => [
   ["console", "Console"],
   ["players", "Players"],
   ["world", "World"],
-  ["plugins", "Plugins"],
+  ["plugins", software.value.content === "mods" ? "Mods" : "Plugins"],
+  ["loader", "Loader"],
   ["files", "Files"],
   ["config", "Config"],
   ["settings", "Settings"],
-];
+]);
 const tab = ref<Tab>("console");
+
+function pickTab(id: Tab) {
+  if (id === "plugins" && !software.value.content) return;
+  tab.value = id;
+}
 const stopped = computed(() => props.server.state === "stopped");
 const running = computed(() => props.server.state === "running");
 const progress = computed(() => app.progress[`server:${props.server.id}`] ?? app.progress[`server-content:${props.server.id}`]);
@@ -170,7 +183,7 @@ async function addPlugin(hit: SearchHit, version: ContentVersion | null) {
   pluginBusy[hit.id] = true;
   try {
     const title = await api.addHostedPlugin(props.server.id, hit.source, hit.id, version?.id ?? null);
-    notify.success("Plugin added", `${title} loads the next time the server starts.`);
+    notify.success(software.value.content === "mods" ? "Mod added" : "Plugin added", `${title} loads the next time the server starts.`);
     loadPlugins();
   } catch (e) {
     notify.error(`Could not add ${hit.title}`, errorText(e));
@@ -184,7 +197,7 @@ async function togglePlugin(p: ServerPlugin, enabled: boolean) {
     await api.toggleHostedPlugin(props.server.id, p.file, enabled);
     loadPlugins();
   } catch (e) {
-    notify.error("Could not change plugin", errorText(e));
+    notify.error(`Could not change ${contentWord.value}`, errorText(e));
   }
 }
 
@@ -199,7 +212,7 @@ async function removePlugin(p: ServerPlugin) {
     await api.removeHostedPlugin(props.server.id, p.file);
     loadPlugins();
   } catch (e) {
-    notify.error("Could not remove plugin", errorText(e));
+    notify.error(`Could not remove ${contentWord.value}`, errorText(e));
   }
 }
 
@@ -331,16 +344,16 @@ async function saveProps() {
   }
 }
 
-const settings = reactive({ name: "", memory: 2048, port: 25565, software: "vanilla" as HostedServer["software"] });
+const settings = reactive({ name: "", memory: 2048, port: 25565 });
 const pendingDelete = ref(false);
 
 function resetSettings() {
-  Object.assign(settings, { name: props.server.name, memory: props.server.memory, port: props.server.port, software: props.server.software || "vanilla" });
+  Object.assign(settings, { name: props.server.name, memory: props.server.memory, port: props.server.port });
 }
 
 async function saveSettings() {
   try {
-    const updated = await api.updateHosted(props.server.id, { name: settings.name, memory: settings.memory, port: settings.port, software: settings.software });
+    const updated = await api.updateHosted(props.server.id, { name: settings.name, memory: settings.memory, port: settings.port });
     emit("updated", updated);
     notify.success("Settings saved", updated.name);
   } catch (e) {
@@ -348,14 +361,59 @@ async function saveSettings() {
   }
 }
 
-async function usePaper() {
+type Preset = "stable" | "latest" | "custom";
+const install = reactive({ open: false, software: "vanilla" as ServerSoftware, preset: "stable" as Preset, custom: "", clean: false, state: "idle" as "idle" | "loading" | "busy" | "done", error: "", installed: "" });
+const installVersions = ref<SoftwareVersion[]>([]);
+const installName = computed(() => softwareInfo.find((s) => s.id === install.software)?.name ?? "");
+const numbered = computed(() => ["paper", "folia", "purpur"].includes(install.software));
+const versionLabel = (v: string) => (numbered.value ? `Build ${v}` : v);
+const versionOptions = computed(() => installVersions.value.map((v) => ({ value: v.version, label: versionLabel(v.version), hint: v.stable ? "stable" : "beta" })));
+const chosenVersion = computed(() => {
+  const list = installVersions.value;
+  if (install.preset === "custom") return install.custom;
+  if (install.preset === "latest") return list[0]?.version ?? "";
+  return (list.find((v) => v.stable) ?? list[0])?.version ?? "";
+});
+const installFill = computed(() => Math.round((progress.value?.fraction ?? 0) * 100));
+const groups: [string, ServerSoftware[]][] = [
+  ["Vanilla", ["vanilla"]],
+  ["Plugin servers", ["paper", "purpur", "folia", "spigot", "bukkit"]],
+  ["Mod loaders", ["fabric", "quilt", "forge", "neoforge"]],
+];
+const infoOf = (id: ServerSoftware) => softwareInfo.find((s) => s.id === id)!;
+const numberedSoftware = (id: string) => ["paper", "folia", "purpur"].includes(id);
+
+async function openInstall(id: ServerSoftware) {
+  Object.assign(install, { open: true, software: id, preset: "stable", custom: "", clean: false, state: "loading", error: "", installed: "" });
+  installVersions.value = [];
   try {
-    emit("updated", await api.updateHosted(props.server.id, { software: "paper" }));
-    settings.software = "paper";
-    notify.success("Switched to Paper", "Paper downloads the next time you press Start.");
+    installVersions.value = await api.hostedSoftwareVersions(props.server.id, id);
+    install.custom = id === props.server.software && props.server.loaderVersion ? props.server.loaderVersion : installVersions.value[0]?.version ?? "";
+    install.state = "idle";
   } catch (e) {
-    notify.error("Could not switch to Paper", errorText(e));
+    install.error = errorText(e);
+    install.state = "idle";
   }
+}
+
+async function runInstall() {
+  if (!chosenVersion.value) return;
+  install.state = "busy";
+  install.error = "";
+  try {
+    const updated = await api.installHostedSoftware(props.server.id, install.software, chosenVersion.value, install.clean);
+    emit("updated", updated);
+    install.installed = chosenVersion.value;
+    install.state = "done";
+  } catch (e) {
+    install.error = errorText(e);
+    install.state = "idle";
+  }
+}
+
+function closeInstall() {
+  if (install.state === "busy") return;
+  install.open = false;
 }
 
 async function deleteServer() {
@@ -372,10 +430,6 @@ async function deleteServer() {
   }
 }
 
-const softwareOptions = [
-  { value: "vanilla", label: "Vanilla", hint: "Official Mojang server" },
-  { value: "paper", label: "Paper", hint: "Faster, runs Bukkit and Spigot plugins" },
-];
 const gamemodes = ["survival", "creative", "adventure", "spectator"].map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }));
 const difficulties = ["peaceful", "easy", "normal", "hard"].map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }));
 
@@ -390,6 +444,14 @@ function loadTab(t: Tab) {
 }
 
 watch(tab, loadTab);
+watch(
+  () => props.server.software,
+  () => {
+    if (!software.value.content && tab.value === "plugins") tab.value = "loader";
+    pluginMode.value = "list";
+    if (tab.value === "plugins") loadPlugins();
+  },
+);
 watch(
   () => props.logs.length,
   () => {
@@ -420,7 +482,7 @@ onUnmounted(() => window.clearTimeout(playerTimer));
       <div class="grow info">
         <div class="name ellipsis">{{ server.name }}</div>
         <div class="sub">
-          {{ stateLabels[server.state] }} · {{ server.software === "paper" ? "Paper" : "Vanilla" }} {{ server.minecraft }}
+          {{ stateLabels[server.state] }} · {{ software.name }}{{ server.loaderVersion && server.software !== "vanilla" ? ` ${numberedSoftware(server.software) ? "#" : ""}${server.loaderVersion}` : "" }} · Minecraft {{ server.minecraft }}
           <template v-if="progress && server.state === 'preparing'"> · {{ progress.phase }} {{ Math.round(progress.fraction * 100) }}%</template>
           <template v-if="running"> · <span class="selectable">localhost:{{ server.port }}</span><template v-if="lan"> · LAN <span class="selectable">{{ lan }}:{{ server.port }}</span></template></template>
         </div>
@@ -434,7 +496,17 @@ onUnmounted(() => window.clearTimeout(playerTimer));
     </header>
 
     <nav class="tabs">
-      <button v-for="[id, label] in tabs" :key="id" class="tab" :class="{ on: tab === id }" @click="tab = id">{{ label }}</button>
+      <button
+        v-for="[id, label] in tabs"
+        :key="id"
+        class="tab"
+        :class="{ on: tab === id, off: id === 'plugins' && !software.content }"
+        :aria-disabled="id === 'plugins' && !software.content"
+        :data-tip="id === 'plugins' && !software.content ? 'This server\'s loader isn\'t supported' : null"
+        @click="pickTab(id)"
+      >
+        {{ label }}
+      </button>
     </nav>
 
     <section class="body">
@@ -509,20 +581,24 @@ onUnmounted(() => window.clearTimeout(playerTimer));
       </template>
 
       <template v-else-if="tab === 'plugins'">
-        <div v-if="server.software !== 'paper'" class="empty card-ish">
-          <div>
-            <b>Plugins need Paper</b>
-            <p>Paper is a faster server that runs Bukkit, Spigot and Paper plugins. Your world and settings stay the same.</p>
-            <button class="btn primary" :disabled="!stopped" @click="usePaper">Switch to Paper</button>
-            <p v-if="!stopped" class="muted">Stop the server first.</p>
-          </div>
-        </div>
-        <ContentBrowser v-else-if="pluginMode === 'browse'" kind="plugin" :minecraft="server.minecraft" loader="paper" :installed="pluginInstalled" :busy="pluginBusy" placeholder="Search plugins.." @install="addPlugin">
-          <template #back><button class="btn" @click="pluginMode = 'list'; loadPlugins()">‹ Plugins</button></template>
+        <ContentBrowser
+          v-if="pluginMode === 'browse'"
+          :key="server.software"
+          :kind="contentKind"
+          :minecraft="server.minecraft"
+          :loader="server.software"
+          :installed="pluginInstalled"
+          :busy="pluginBusy"
+          :placeholder="software.content === 'mods' ? 'Search server mods..' : 'Search plugins..'"
+          @install="addPlugin"
+        >
+          <template #back>
+            <button class="btn" @click="pluginMode = 'list'; loadPlugins()">{{ software.content === "mods" ? "‹ Mods" : "‹ Plugins" }}</button>
+          </template>
         </ContentBrowser>
         <template v-else>
           <div class="row">
-            <span class="muted grow">{{ plugins.length }} plugin{{ plugins.length === 1 ? "" : "s" }}. Changes apply on the next start.</span>
+            <span class="muted grow">{{ plugins.length }} {{ contentWord }}{{ plugins.length === 1 ? "" : "s" }} for {{ software.name }}. Changes apply on the next start.</span>
             <button class="btn primary" @click="pluginMode = 'browse'">+ Browse</button>
             <button class="btn" @click="api.openHostedFolder(server.id)">Folder</button>
           </div>
@@ -541,8 +617,37 @@ onUnmounted(() => window.clearTimeout(playerTimer));
               <button class="btn small danger" @click="removePlugin(p)">{{ pendingPluginRemove === p.file ? "Remove?" : "Remove" }}</button>
             </div>
           </div>
-          <div v-else class="empty">No plugins yet. Browse Modrinth and CurseForge to add some.</div>
+          <div v-else class="empty">{{ software.content === "mods" ? "No mods yet. Browse Modrinth and CurseForge for server mods." : "No plugins yet. Browse Modrinth and CurseForge to add some." }}</div>
         </template>
+      </template>
+
+      <template v-else-if="tab === 'loader'">
+        <div class="row">
+          <img :src="softwareIcons[server.software]" class="loader-now" alt="" />
+          <span class="grow">
+            <b>{{ software.name }}{{ server.loaderVersion && server.software !== "vanilla" ? ` ${numberedSoftware(server.software) ? "build " : ""}${server.loaderVersion}` : "" }}</b>
+            <span class="muted"> · Minecraft {{ server.minecraft }}</span>
+          </span>
+          <span v-if="!stopped" class="muted">Stop the server to change its loader.</span>
+        </div>
+        <div class="loaders scroll">
+          <template v-for="[label, ids] in groups" :key="label">
+            <div class="group-label">{{ label }}</div>
+            <div class="loader-grid">
+              <div v-for="id in ids" :key="id" class="loader-card" :class="{ on: server.software === id }">
+                <img :src="softwareIcons[id]" alt="" />
+                <div class="grow text">
+                  <div class="title">
+                    {{ infoOf(id).name }}
+                    <span v-if="server.software === id" class="badge ok">Installed</span>
+                  </div>
+                  <div class="sub">{{ infoOf(id).hint }}</div>
+                </div>
+                <button class="btn small" :class="{ primary: server.software !== id }" :disabled="!stopped" @click="openInstall(id)">{{ server.software === id ? "Reinstall" : "Install" }}</button>
+              </div>
+            </div>
+          </template>
+        </div>
       </template>
 
       <template v-else-if="tab === 'files'">
@@ -613,7 +718,6 @@ onUnmounted(() => window.clearTimeout(playerTimer));
           <div class="grid">
             <label>Name<input v-model="settings.name" class="field" maxlength="40" /></label>
             <label>Port<input v-model.number="settings.port" class="field" type="number" min="1024" max="65535" /></label>
-            <label>Software<Dropdown v-model="settings.software" :options="softwareOptions" :disabled="!stopped" /></label>
             <label>Memory · {{ (settings.memory / 1024).toFixed(1) }} GB<input v-model.number="settings.memory" type="range" min="1024" max="16384" step="512" /></label>
           </div>
           <div class="row end">
@@ -630,6 +734,57 @@ onUnmounted(() => window.clearTimeout(playerTimer));
         </div>
       </template>
     </section>
+
+    <Modal v-if="install.open" :title="`Install ${installName}`" :width="470" :dismissable="install.state !== 'busy'" @close="closeInstall">
+      <div class="install">
+        <template v-if="install.state === 'done'">
+          <div class="installed">
+            <img :src="softwareIcons[install.software]" alt="" />
+            <b>{{ installName }} {{ versionLabel(install.installed) }} is installed</b>
+            <p class="muted">Press Start to run the server with it.</p>
+          </div>
+          <div class="row end">
+            <button class="btn primary" @click="closeInstall">Close</button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="install-head">
+            <img :src="softwareIcons[install.software]" alt="" />
+            <div class="grow">
+              <b>{{ installName }}</b>
+              <div class="sub">for Minecraft {{ server.minecraft }}</div>
+            </div>
+          </div>
+          <label class="label">Version</label>
+          <div class="seg">
+            <button v-for="[id, label] in [['stable', 'Stable'], ['latest', 'Latest'], ['custom', 'Custom']]" :key="id" :class="{ on: install.preset === id }" :disabled="install.state !== 'idle' || !installVersions.length" @click="install.preset = id as Preset">{{ label }}</button>
+          </div>
+          <Dropdown v-if="install.preset === 'custom' && installVersions.length" v-model="install.custom" :options="versionOptions" :disabled="install.state !== 'idle'" />
+          <p class="muted">
+            <template v-if="install.state === 'loading'">Loading versions..</template>
+            <template v-else-if="chosenVersion">Installs {{ installName }} {{ versionLabel(chosenVersion) }}.</template>
+          </p>
+          <p v-if="install.software === 'spigot' || install.software === 'bukkit'" class="note">BuildTools compiles {{ installName }} on your PC. It downloads a Java Development Kit and Git, and takes a few minutes.</p>
+          <label class="check">
+            <input v-model="install.clean" type="checkbox" :disabled="install.state !== 'idle'" />
+            <span>Clean every server file first</span>
+          </label>
+          <p v-if="install.clean" class="warn">Deletes the worlds, plugins, mods, configs and player lists. Only the name, port and memory stay. This cannot be undone.</p>
+          <div v-if="install.state === 'busy'" class="install-progress">
+            <div class="bar"><span :style="{ width: `${installFill}%` }" /></div>
+            <span class="muted ellipsis">{{ progress?.phase || "Installing" }}</span>
+          </div>
+          <p v-if="install.error" class="error">{{ install.error }}</p>
+          <div class="row end">
+            <button class="btn" :disabled="install.state === 'busy'" @click="closeInstall">Cancel</button>
+            <button class="btn primary" :disabled="install.state !== 'idle' || !chosenVersion" @click="runInstall">
+              <span v-if="install.state === 'busy'" class="spinner" />
+              {{ install.state === "busy" ? "Installing" : "Install" }}
+            </button>
+          </div>
+        </template>
+      </div>
+    </Modal>
 
     <Modal v-if="editing" :title="editing.path" :width="760" :dismissable="!saving" @close="editing = null">
       <div class="editor">
@@ -727,6 +882,215 @@ onUnmounted(() => window.clearTimeout(playerTimer));
   background: var(--chip-active);
   color: var(--text);
   font-weight: 600;
+}
+
+.tab.off {
+  position: relative;
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tab.off:hover {
+  background: none;
+  opacity: 0.55;
+}
+
+.tab[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 5px 9px;
+  border-radius: var(--r-chip);
+  background: var(--panel-4);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: calc(11px * var(--text-scale, 1));
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.loader-now {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.loaders {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.group-label {
+  margin: 6px 2px 0;
+  font-size: calc(10px * var(--text-scale, 1));
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.loader-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 6px;
+}
+
+.loader-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--r-row);
+  background: var(--panel-2);
+  border: 1px solid var(--border-soft);
+  transition: border-color var(--t-fast);
+}
+
+.loader-card:hover {
+  border-color: var(--border);
+}
+
+.loader-card.on {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel-2));
+}
+
+.loader-card img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: contain;
+  flex: none;
+}
+
+.loader-card .title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.install {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.install-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.install-head img,
+.installed img {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  object-fit: contain;
+}
+
+.install .label {
+  margin-bottom: -4px;
+}
+
+.install .seg {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  background: var(--panel-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--r-row);
+}
+
+.install .seg button {
+  flex: 1;
+  padding: 6px 12px;
+  border-radius: var(--r-chip);
+  font-size: calc(12px * var(--text-scale, 1));
+  color: var(--text-dim);
+  transition: background var(--t-med), color var(--t-fast);
+}
+
+.install .seg button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.install .seg button.on {
+  background: var(--accent-bg-hover);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+.install p {
+  margin: 0;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.check input {
+  accent-color: var(--danger);
+  width: 15px;
+  height: 15px;
+}
+
+.warn,
+.error {
+  padding: 8px 10px;
+  border-radius: var(--r-chip);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.install-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.install-progress .bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--panel-3);
+  overflow: hidden;
+}
+
+.install-progress .bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent-grad, var(--accent));
+  transition: width var(--t-med);
+}
+
+.installed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 0 8px;
+  text-align: center;
+}
+
+.installed img {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
 }
 
 .body {

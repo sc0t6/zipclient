@@ -29,7 +29,7 @@ export const languages = [
 
 const columns: Record<string, number> = { es: 1, "pt-BR": 2, de: 3, fr: 4, pl: 5, ru: 6 };
 const extra = import.meta.glob<{ default: string[] }>("./lang/*.ts");
-const ATTRS = ["placeholder", "title", "aria-label"];
+const ATTRS = ["placeholder", "title", "aria-label", "data-tip"];
 const SKIP = "script,style,textarea,[translate=no]";
 
 let dict: Map<string, string> | null = null;

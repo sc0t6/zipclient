@@ -6,7 +6,7 @@ import Dropdown from "../components/Dropdown.vue";
 import KebabMenu, { type MenuItem } from "../components/KebabMenu.vue";
 import Modal from "../components/Modal.vue";
 import HostedServerView from "../components/HostedServerView.vue";
-import { api, errorText, rangeFill, type HostedServer, type SavedServer, type ServerStatus } from "../api";
+import { api, errorText, rangeFill, softwareInfo, type HostedServer, type SavedServer, type ServerStatus } from "../api";
 import { useApp } from "../stores/app";
 import { useNotify } from "../stores/notify";
 
@@ -32,10 +32,8 @@ const hostOpen = ref(false);
 const hostForm = reactive({ name: "", minecraft: "", memory: 2048, port: 25565, motd: "", software: "vanilla" as HostedServer["software"], eula: false, understood: false });
 const managing = ref("");
 const managed = computed(() => hosted.value.find((s) => s.id === managing.value) ?? null);
-const softwareOptions = [
-  { value: "vanilla", label: "Vanilla", hint: "Official Mojang server" },
-  { value: "paper", label: "Paper", hint: "Faster, runs plugins" },
-];
+const softwareOptions = softwareInfo.map((s) => ({ value: s.id, label: s.name, hint: s.hint }));
+const softwareName = (id: string) => softwareInfo.find((s) => s.id === id)?.name ?? "Vanilla";
 
 async function manage(server: HostedServer) {
   logs[server.id] = await api.hostedLogs(server.id).catch(() => logs[server.id] ?? []);
@@ -389,7 +387,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
           <div class="info">
             <div class="line">
               <span class="name ellipsis">{{ server.name }}</span>
-              <span class="addr">{{ server.software === "paper" ? "Paper" : "Vanilla" }} {{ server.minecraft }} · {{ gb(server.memory) }} · port {{ server.port }}</span>
+              <span class="addr">{{ softwareName(server.software) }} {{ server.minecraft }} · {{ gb(server.memory) }} · port {{ server.port }}</span>
             </div>
             <div class="motd">
               {{ stateLabels[server.state] }}
@@ -423,7 +421,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
       </div>
       <div v-if="!hosted.length" class="blank">
         <b>Host a world for your friends</b>
-        <span>Zip downloads the official Minecraft server, or Paper for plugins, and runs it on this PC.</span>
+        <span>Zip downloads the server with the loader you pick, like Paper or Fabric, and runs it on this PC.</span>
         <button class="btn primary" @click="openHost">+ Add your own server</button>
       </div>
     </div>

@@ -876,9 +876,11 @@ h3 {
 }
 
 .meta-icon {
-  width: 13px;
-  height: 13px;
-  vertical-align: -2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: contain;
+  vertical-align: -3px;
   margin-right: 3px;
 }
 

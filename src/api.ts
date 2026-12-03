@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export type Loader = "vanilla" | "fabric" | "forge" | "neoforge" | "quilt" | "liteloader" | "horizon";
-export type ContentKind = "mod" | "resourcepack" | "shader" | "modpack" | "datapack" | "world" | "plugin";
+export type ContentKind = "mod" | "resourcepack" | "shader" | "modpack" | "datapack" | "world" | "plugin" | "servermod";
 export type ExportFormat = "zip" | "onesix" | "modrinth" | "curseforge" | "text" | "markdown" | "json" | "html";
 
 export const exportFormats: { value: ExportFormat; label: string; ext: string; note: string }[] = [
@@ -372,10 +372,30 @@ export interface HostedServer {
   motd: string;
   created: number;
   software: ServerSoftware;
+  loaderVersion: string;
+  launch: string[];
   state: "stopped" | "preparing" | "starting" | "running" | "stopping";
 }
 
-export type ServerSoftware = "vanilla" | "paper";
+export type ServerSoftware = "vanilla" | "paper" | "folia" | "purpur" | "spigot" | "bukkit" | "fabric" | "forge" | "neoforge" | "quilt";
+
+export interface SoftwareVersion {
+  version: string;
+  stable: boolean;
+}
+
+export const softwareInfo: { id: ServerSoftware; name: string; hint: string; content: "plugins" | "mods" | null }[] = [
+  { id: "vanilla", name: "Vanilla", hint: "The official Mojang server", content: null },
+  { id: "paper", name: "Paper", hint: "Fast, runs Bukkit and Spigot plugins", content: "plugins" },
+  { id: "purpur", name: "Purpur", hint: "Paper with more settings", content: "plugins" },
+  { id: "folia", name: "Folia", hint: "Paper split across CPU cores", content: "plugins" },
+  { id: "spigot", name: "Spigot", hint: "Built on your PC with BuildTools", content: "plugins" },
+  { id: "bukkit", name: "Bukkit", hint: "CraftBukkit, built with BuildTools", content: "plugins" },
+  { id: "fabric", name: "Fabric", hint: "Light, runs Fabric mods", content: "mods" },
+  { id: "quilt", name: "Quilt", hint: "Runs Quilt and most Fabric mods", content: "mods" },
+  { id: "forge", name: "Forge", hint: "Runs Forge mods", content: "mods" },
+  { id: "neoforge", name: "NeoForge", hint: "Runs NeoForge mods", content: "mods" },
+];
 export type PlayerAction = "op" | "deop" | "ban" | "pardon" | "kick" | "whitelist" | "unwhitelist";
 
 export interface ServerWorld {
@@ -552,7 +572,7 @@ export const api = {
   hostedServers: () => invoke<HostedServer[]>("hosted_list"),
   createHosted: (request: { name: string; minecraft: string; memory: number; port: number; motd: string; software: ServerSoftware; acceptEula: boolean }) =>
     invoke<HostedServer>("hosted_create", { request }),
-  updateHosted: (id: string, patch: Partial<Pick<HostedServer, "name" | "memory" | "port" | "motd" | "software">>) => invoke<HostedServer>("hosted_update", { id, patch }),
+  updateHosted: (id: string, patch: Partial<Pick<HostedServer, "name" | "memory" | "port" | "motd">>) => invoke<HostedServer>("hosted_update", { id, patch }),
   hostedProperties: (id: string) => invoke<[string, string][]>("hosted_properties", { id }),
   saveHostedProperties: (id: string, props: [string, string][]) => invoke<HostedServer>("hosted_properties_save", { id, props }),
   hostedWorlds: (id: string) => invoke<ServerWorld[]>("hosted_worlds", { id }),
@@ -561,6 +581,8 @@ export const api = {
   importHostedWorld: (id: string, instanceId: string, world: string) => invoke<string>("hosted_world_import", { id, instanceId, world }),
   downloadHostedWorld: (id: string, source: string, projectId: string, versionId: string | null) => invoke<string>("hosted_world_download", { id, source, projectId, versionId }),
   hostedPlugins: (id: string) => invoke<ServerPlugin[]>("hosted_plugins", { id }),
+  hostedSoftwareVersions: (id: string, software: ServerSoftware) => invoke<SoftwareVersion[]>("hosted_software_versions", { id, software }),
+  installHostedSoftware: (id: string, software: ServerSoftware, version: string, clean: boolean) => invoke<HostedServer>("hosted_install_software", { id, software, version, clean }),
   addHostedPlugin: (id: string, source: string, projectId: string, versionId: string | null) => invoke<string>("hosted_plugin_add", { id, source, projectId, versionId }),
   removeHostedPlugin: (id: string, file: string) => invoke<void>("hosted_plugin_remove", { id, file }),
   toggleHostedPlugin: (id: string, file: string, enabled: boolean) => invoke<void>("hosted_plugin_toggle", { id, file, enabled }),

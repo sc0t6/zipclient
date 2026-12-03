@@ -143,10 +143,10 @@ function installLabel(hit: SearchHit) {
   return props.installed.has(hit.id) ? "Switch" : props.addLabel;
 }
 
-const curseSection: Partial<Record<ContentKind, string>> = { datapack: "data-packs", world: "worlds", plugin: "bukkit-plugins", mod: "mc-mods", resourcepack: "texture-packs", shader: "shaders" };
+const curseSection: Partial<Record<ContentKind, string>> = { datapack: "data-packs", world: "worlds", plugin: "bukkit-plugins", mod: "mc-mods", servermod: "mc-mods", resourcepack: "texture-packs", shader: "shaders" };
 
 function projectUrl(hit: SearchHit) {
-  return hit.source === "curseforge" ? `https://www.curseforge.com/minecraft/${curseSection[props.kind] ?? "mc-mods"}/${hit.slug}` : `https://modrinth.com/${props.kind}/${hit.slug}`;
+  return hit.source === "curseforge" ? `https://www.curseforge.com/minecraft/${curseSection[props.kind] ?? "mc-mods"}/${hit.slug}` : `https://modrinth.com/${props.kind === "servermod" ? "mod" : props.kind}/${hit.slug}`;
 }
 
 function hitMenu(hit: SearchHit): MenuItem[] {

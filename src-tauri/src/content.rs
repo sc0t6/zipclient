@@ -130,6 +130,17 @@ fn curseforge_class(kind: &str) -> u32 {
     }
 }
 
+fn plugin_loaders(server: &str) -> Vec<&'static str> {
+    match server {
+        "paper" => vec!["paper", "spigot", "bukkit"],
+        "purpur" => vec!["purpur", "paper", "spigot", "bukkit"],
+        "folia" => vec!["folia"],
+        "spigot" => vec!["spigot", "bukkit"],
+        "bukkit" => vec!["bukkit"],
+        _ => PLUGIN_LOADERS.to_vec(),
+    }
+}
+
 fn modrinth_loaders(loader: &str, minecraft: &str) -> Vec<String> {
     if loader == "fabric" && crate::minecraft::loaders::legacy_fabric(minecraft) {
         vec!["fabric".into(), "legacy-fabric".into()]
@@ -230,7 +241,7 @@ pub async fn search(q: SearchQuery) -> Result<SearchResult> {
         if !q.minecraft.is_empty() {
             params.push(("gameVersion", q.minecraft.clone()));
         }
-        if q.kind == "mod" {
+        if q.kind == "mod" || q.kind == "servermod" {
             if let Some(l) = curseforge_loader(&q.loader) {
                 params.push(("modLoaderType", l.to_string()));
             }
@@ -266,14 +277,18 @@ pub async fn search(q: SearchQuery) -> Result<SearchResult> {
     if q.kind == "world" {
         return Ok(SearchResult { hits: Vec::new(), total: 0 });
     }
-    let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", q.kind)]];
+    let kind = if q.kind == "servermod" { "mod" } else { q.kind.as_str() };
+    let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{kind}")]];
     if q.kind == "plugin" {
-        facets.push(PLUGIN_LOADERS.iter().map(|l| format!("categories:{l}")).collect());
+        facets.push(plugin_loaders(&q.loader).iter().map(|l| format!("categories:{l}")).collect());
+    }
+    if q.kind == "servermod" {
+        facets.push(vec!["server_side:required".into(), "server_side:optional".into()]);
     }
     if !q.minecraft.is_empty() && q.kind != "modpack" {
         facets.push(vec![format!("versions:{}", q.minecraft)]);
     }
-    if q.kind == "mod" && !q.loader.is_empty() && q.loader != "vanilla" {
+    if kind == "mod" && !q.loader.is_empty() && q.loader != "vanilla" {
         facets.push(modrinth_loaders(&q.loader, &q.minecraft).iter().map(|l| format!("categories:{l}")).collect());
     }
     if !q.category.is_empty() {
@@ -346,7 +361,7 @@ pub async fn categories(source: &str, kind: &str) -> Result<Vec<Category>> {
             .unwrap_or_default());
     }
     let all: Vec<serde_json::Value> = net::get_json_cached(&format!("{MODRINTH}/tag/category"), "modrinth-categories", 24 * 3600).await?;
-    let tag = if matches!(kind, "datapack" | "plugin") { "mod" } else { kind };
+    let tag = if matches!(kind, "datapack" | "plugin" | "servermod") { "mod" } else { kind };
     let mut out: Vec<Category> = all
         .iter()
         .filter(|c| c["project_type"].as_str() == Some(tag) && c["header"].as_str() == Some("categories"))
@@ -489,7 +504,7 @@ pub async fn versions(source: &str, project_id: &str, kind: &str, minecraft: &st
         if !minecraft.is_empty() {
             params.push(("gameVersion", minecraft.to_string()));
         }
-        if kind == "mod" {
+        if kind == "mod" || kind == "servermod" {
             if let Some(l) = curseforge_loader(loader) {
                 params.push(("modLoaderType", l.to_string()));
             }
@@ -504,8 +519,8 @@ pub async fn versions(source: &str, project_id: &str, kind: &str, minecraft: &st
     if kind == "datapack" {
         params.push(("loaders", serde_json::to_string(&["datapack"])?));
     } else if kind == "plugin" {
-        params.push(("loaders", serde_json::to_string(&PLUGIN_LOADERS)?));
-    } else if kind == "mod" && loader != "vanilla" && !loader.is_empty() {
+        params.push(("loaders", serde_json::to_string(&plugin_loaders(loader))?));
+    } else if (kind == "mod" || kind == "servermod") && loader != "vanilla" && !loader.is_empty() {
         params.push(("loaders", serde_json::to_string(&modrinth_loaders(loader, minecraft))?));
     }
     let body: Vec<serde_json::Value> = net::client()
@@ -698,10 +713,10 @@ pub fn tracked(game_dir: &Path, folder: &str) -> Result<Vec<DatapackSource>> {
         .collect())
 }
 
-async fn pick_version(source: &str, project_id: &str, kind: &str, minecraft: &str, version_id: Option<String>) -> Result<ContentVersion> {
-    let mut list = versions(source, project_id, kind, minecraft, "").await?;
+async fn pick_version(source: &str, project_id: &str, kind: &str, loader: &str, minecraft: &str, version_id: Option<String>) -> Result<ContentVersion> {
+    let mut list = versions(source, project_id, kind, minecraft, loader).await?;
     if list.is_empty() && !minecraft.is_empty() && matches!(kind, "world" | "plugin") {
-        list = versions(source, project_id, kind, "", "").await?;
+        list = versions(source, project_id, kind, "", loader).await?;
     }
     let chosen = match version_id.filter(|v| !v.is_empty()) {
         Some(v) => list.into_iter().find(|x| x.id == v).ok_or_else(|| Error::msg("That version is not available"))?,
@@ -769,7 +784,7 @@ pub fn extract_world(zip_path: &Path, saves: &Path, title: &str) -> Result<Strin
 }
 
 pub async fn install_world(source: &str, project_id: &str, version_id: Option<String>, minecraft: &str, saves: &Path, reporter: &Reporter) -> Result<String> {
-    let chosen = pick_version(source, project_id, "world", minecraft, version_id).await?;
+    let chosen = pick_version(source, project_id, "world", "", minecraft, version_id).await?;
     let tmp = storage::cache_dir().join("worlds").join(format!("{}.zip", chosen.id));
     reporter.phase(&format!("Downloading {}", chosen.file_name));
     net::download_all(
@@ -787,13 +802,29 @@ pub async fn install_world(source: &str, project_id: &str, version_id: Option<St
     folder
 }
 
-pub async fn install_plugin(server_dir: &Path, source: &str, project_id: &str, version_id: Option<String>, minecraft: &str, reporter: &Reporter) -> Result<String> {
-    let chosen = pick_version(source, project_id, "plugin", minecraft, version_id).await?;
+pub async fn install_server_content(server_dir: &Path, folder: &str, kind: &str, loader: &str, source: &str, project_id: &str, version_id: Option<String>, minecraft: &str, reporter: &Reporter) -> Result<String> {
+    let chosen = pick_version(source, project_id, kind, loader, minecraft, version_id).await?;
+    let title = add_server_file(server_dir, folder, source, project_id, &chosen, reporter).await?;
+    if kind == "servermod" {
+        for dep in chosen.dependencies.iter().filter(|d| d.kind == "required" && !d.project_id.is_empty()) {
+            let present = load_index(server_dir).files.iter().any(|(p, e)| p.starts_with(&format!("{folder}/")) && e.project_id == dep.project_id);
+            if present {
+                continue;
+            }
+            if let Ok(found) = pick_version(source, &dep.project_id, kind, loader, minecraft, Some(dep.version_id.clone()).filter(|v| !v.is_empty())).await {
+                let _ = add_server_file(server_dir, folder, source, &dep.project_id, &found, reporter).await;
+            }
+        }
+    }
+    Ok(title)
+}
+
+async fn add_server_file(server_dir: &Path, folder: &str, source: &str, project_id: &str, chosen: &ContentVersion, reporter: &Reporter) -> Result<String> {
     let name = Path::new(&chosen.file_name).file_name().map(|f| f.to_string_lossy().to_string()).ok_or_else(|| Error::msg("Invalid file name"))?;
     if !name.to_ascii_lowercase().ends_with(".jar") {
-        return Err(Error::msg(format!("{name} is not a plugin jar")));
+        return Err(Error::msg(format!("{name} is not a jar file")));
     }
-    let relative = format!("plugins/{name}");
+    let relative = format!("{folder}/{name}");
     let target = storage::safe_join(server_dir, &relative)?;
     reporter.phase(&format!("Downloading {name}"));
     net::download_all(
@@ -803,7 +834,8 @@ pub async fn install_plugin(server_dir: &Path, source: &str, project_id: &str, v
     )
     .await?;
     let mut index = load_index(server_dir);
-    let old: Vec<String> = index.files.iter().filter(|(p, e)| p.starts_with("plugins/") && e.project_id == project_id && **p != relative).map(|(p, _)| p.clone()).collect();
+    let prefix = format!("{folder}/");
+    let old: Vec<String> = index.files.iter().filter(|(p, e)| p.starts_with(&prefix) && e.project_id == project_id && **p != relative).map(|(p, _)| p.clone()).collect();
     for p in old {
         let _ = std::fs::remove_file(server_dir.join(&p));
         index.files.remove(&p);
@@ -812,7 +844,7 @@ pub async fn install_plugin(server_dir: &Path, source: &str, project_id: &str, v
     let title = if title.is_empty() { name } else { title };
     index.files.insert(
         relative,
-        IndexEntry { source: source.into(), project_id: project_id.into(), version_id: chosen.id, title: title.clone(), icon_url: icon, version_number: chosen.version_number, sha1: chosen.sha1, size: chosen.size, local_checked: false },
+        IndexEntry { source: source.into(), project_id: project_id.into(), version_id: chosen.id.clone(), title: title.clone(), icon_url: icon, version_number: chosen.version_number.clone(), sha1: chosen.sha1.clone(), size: chosen.size, local_checked: false },
     );
     save_index(server_dir, &index)?;
     Ok(title)
@@ -1498,7 +1530,7 @@ mod tests {
         storage::load_settings();
         let dir = tempfile::tempdir().unwrap();
         let reporter = Reporter::silent("test");
-        let title = install_plugin(dir.path(), "modrinth", "luckperms", None, "26.3", &reporter).await.unwrap();
+        let title = install_server_content(dir.path(), "plugins", "plugin", "paper", "modrinth", "luckperms", None, "26.3", &reporter).await.unwrap();
         let plugins: Vec<String> = std::fs::read_dir(dir.path().join("plugins")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         println!("plugin {title}: {plugins:?} tracked {}", tracked(dir.path(), "plugins/").unwrap().len());
         let query = SearchQuery { source: "curseforge".into(), kind: "world".into(), query: "one chunk".into(), minecraft: "26.3".into(), loader: String::new(), category: String::new(), sort: String::new(), offset: 0, limit: 5 };

@@ -161,9 +161,11 @@ onMounted(() => {
 }
 
 .seg-icon {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   flex: none;
+  border-radius: 4px;
+  object-fit: contain;
 }
 
 .seg {

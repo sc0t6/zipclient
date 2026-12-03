@@ -382,6 +382,8 @@ pub struct HostedServer {
     pub motd: String,
     pub created: u64,
     pub software: String,
+    pub loader_version: String,
+    pub launch: Vec<String>,
     #[serde(skip_deserializing)]
     pub state: String,
 }
@@ -407,14 +409,46 @@ pub struct HostedPatch {
     pub memory: Option<u32>,
     pub port: Option<u16>,
     pub motd: Option<String>,
-    pub software: Option<String>,
 }
+
+const SOFTWARE: [&str; 10] = ["vanilla", "paper", "folia", "purpur", "spigot", "bukkit", "fabric", "forge", "neoforge", "quilt"];
+const PAPER_API: &str = "https://fill.papermc.io/v3/projects";
+const PURPUR_API: &str = "https://api.purpurmc.org/v2/purpur";
+const SPIGOT_VERSIONS: &str = "https://hub.spigotmc.org/versions";
+const BUILD_TOOLS: &str = "https://hub.spigotmc.org/jenkins/job/BuildTools/lastSuccessfulBuild/artifact/target/BuildTools.jar";
+const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
+const QUILT_INSTALLER: &str = "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer";
+const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
+const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged";
 
 fn valid_software(software: &str) -> Result<String> {
     match software.trim() {
-        "" | "vanilla" => Ok("vanilla".into()),
-        "paper" => Ok("paper".into()),
+        "" => Ok("vanilla".into()),
+        s if SOFTWARE.contains(&s) => Ok(s.into()),
         other => Err(Error::msg(format!("Unknown server software: {other}"))),
+    }
+}
+
+fn software_name(software: &str) -> &'static str {
+    match software {
+        "paper" => "Paper",
+        "folia" => "Folia",
+        "purpur" => "Purpur",
+        "spigot" => "Spigot",
+        "bukkit" => "Bukkit",
+        "fabric" => "Fabric",
+        "forge" => "Forge",
+        "neoforge" => "NeoForge",
+        "quilt" => "Quilt",
+        _ => "Vanilla",
+    }
+}
+
+pub fn content_kind(software: &str) -> Option<(&'static str, &'static str)> {
+    match software {
+        "paper" | "folia" | "purpur" | "spigot" | "bukkit" => Some(("plugins", "plugin")),
+        "fabric" | "forge" | "neoforge" | "quilt" => Some(("mods", "servermod")),
+        _ => None,
     }
 }
 
@@ -446,6 +480,9 @@ fn state_of(id: &str) -> String {
 
 fn load_hosted(id: &str) -> Result<HostedServer> {
     let mut server: HostedServer = storage::read_json(&hosted_dir(id)?.join(CONFIG_FILE))?.ok_or_else(|| Error::msg("Server not found"))?;
+    if server.software.is_empty() {
+        server.software = "vanilla".into();
+    }
     server.state = state_of(&server.id);
     Ok(server)
 }
@@ -486,6 +523,8 @@ pub fn hosted_create(request: NewHostedServer) -> Result<HostedServer> {
         motd: request.motd.trim().to_string(),
         created: crate::instances::now(),
         software: valid_software(&request.software)?,
+        loader_version: String::new(),
+        launch: Vec::new(),
         state: "stopped".into(),
     };
     let dir = hosted_dir(&server.id)?;
@@ -515,13 +554,6 @@ pub fn hosted_update(id: &str, patch: HostedPatch) -> Result<HostedServer> {
     }
     if let Some(motd) = patch.motd {
         server.motd = motd.chars().filter(|c| !c.is_control()).take(59).collect::<String>().trim().to_string();
-    }
-    if let Some(software) = patch.software {
-        let software = valid_software(&software)?;
-        if software != server.software && state_of(id) != "stopped" {
-            return Err(Error::msg("Stop the server before changing its software"));
-        }
-        server.software = software;
     }
     let dir = hosted_dir(id)?;
     storage::write_json(&dir.join(CONFIG_FILE), &server)?;
@@ -567,7 +599,7 @@ pub fn properties_set(id: &str, props: Vec<(String, String)>) -> Result<HostedSe
     let port = props.iter().find(|(k, _)| k == "server-port").and_then(|(_, v)| v.trim().parse::<u16>().ok());
     let motd = props.iter().find(|(k, _)| k == "motd").map(|(_, v)| v.clone());
     write_properties(&dir, &props)?;
-    hosted_update(id, HostedPatch { name: None, memory: None, port, motd, software: None })
+    hosted_update(id, HostedPatch { name: None, memory: None, port, motd })
 }
 
 fn level_name(dir: &Path) -> String {
@@ -715,10 +747,16 @@ pub struct ServerPlugin {
     pub icon_url: String,
 }
 
+fn content_folder(id: &str) -> Result<&'static str> {
+    let server = load_hosted(id)?;
+    content_kind(&server.software).map(|(folder, _)| folder).ok_or_else(|| Error::msg("This server's loader isn't supported"))
+}
+
 pub fn plugins(id: &str) -> Result<Vec<ServerPlugin>> {
     let dir = hosted_dir_path(id)?;
-    let tracked: HashMap<String, crate::content::DatapackSource> = crate::content::tracked(&dir, "plugins/")?.into_iter().map(|s| (s.file.clone(), s)).collect();
-    let mut out: Vec<ServerPlugin> = std::fs::read_dir(dir.join("plugins"))
+    let Ok(folder) = content_folder(id) else { return Ok(Vec::new()) };
+    let tracked: HashMap<String, crate::content::DatapackSource> = crate::content::tracked(&dir, &format!("{folder}/"))?.into_iter().map(|s| (s.file.clone(), s)).collect();
+    let mut out: Vec<ServerPlugin> = std::fs::read_dir(dir.join(folder))
         .into_iter()
         .flatten()
         .flatten()
@@ -750,20 +788,21 @@ pub fn plugins(id: &str) -> Result<Vec<ServerPlugin>> {
 pub async fn add_plugin(app: &AppHandle, id: &str, source: &str, project_id: &str, version_id: Option<String>) -> Result<String> {
     let server = load_hosted(id)?;
     let dir = hosted_dir_path(id)?;
+    let (folder, kind) = content_kind(&server.software).ok_or_else(|| Error::msg("This server's loader isn't supported"))?;
     let reporter = Reporter::new(app, format!("server-content:{id}"));
-    let result = crate::content::install_plugin(&dir, source, project_id, version_id, &server.minecraft, &reporter).await;
+    let result = crate::content::install_server_content(&dir, folder, kind, &server.software, source, project_id, version_id, &server.minecraft, &reporter).await;
     reporter.phase("");
     result
 }
 
 pub fn remove_plugin(id: &str, file: &str) -> Result<()> {
-    let path = hosted_dir_path(id)?.join("plugins").join(plain(file)?);
+    let path = hosted_dir_path(id)?.join(content_folder(id)?).join(plain(file)?);
     std::fs::remove_file(path)?;
     Ok(())
 }
 
 pub fn toggle_plugin(id: &str, file: &str, enabled: bool) -> Result<()> {
-    let plugins = hosted_dir_path(id)?.join("plugins");
+    let plugins = hosted_dir_path(id)?.join(content_folder(id)?);
     let current = plugins.join(plain(file)?);
     let base = file.trim_end_matches(".disabled");
     let target = if enabled { plugins.join(base) } else { plugins.join(format!("{base}.disabled")) };
@@ -1013,22 +1052,263 @@ fn track_player(id: &str, line: &str) {
     }
 }
 
-async fn paper_jar(dir: &Path, minecraft: &str, reporter: &Reporter) -> Result<String> {
-    let build: serde_json::Value = net::get_json(&format!("https://fill.papermc.io/v3/projects/paper/versions/{minecraft}/builds/latest"))
-        .await
-        .map_err(|_| Error::msg(format!("Paper has no build for Minecraft {minecraft} yet. Switch the software to Vanilla in Settings.")))?;
-    let download = &build["downloads"]["server:default"];
-    let (Some(url), Some(name)) = (download["url"].as_str(), download["name"].as_str()) else {
-        return Err(Error::msg(format!("Paper has no build for Minecraft {minecraft} yet")));
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SoftwareVersion {
+    pub version: String,
+    pub stable: bool,
+}
+
+fn no_build(software: &str, minecraft: &str) -> Error {
+    Error::msg(format!("{} has no build for Minecraft {minecraft}", software_name(software)))
+}
+
+pub async fn software_versions(minecraft: &str, software: &str) -> Result<Vec<SoftwareVersion>> {
+    let software = valid_software(software)?;
+    let list = match software.as_str() {
+        "vanilla" => vec![SoftwareVersion { version: minecraft.to_string(), stable: true }],
+        "paper" | "folia" => {
+            let builds: Vec<serde_json::Value> = net::get_json(&format!("{PAPER_API}/{software}/versions/{minecraft}/builds")).await.map_err(|_| no_build(&software, minecraft))?;
+            builds
+                .iter()
+                .filter_map(|b| Some(SoftwareVersion { version: b["id"].as_u64()?.to_string(), stable: matches!(b["channel"].as_str(), Some("STABLE" | "RECOMMENDED")) }))
+                .collect()
+        }
+        "purpur" => {
+            let info: serde_json::Value = net::get_json(&format!("{PURPUR_API}/{minecraft}")).await.map_err(|_| no_build(&software, minecraft))?;
+            info["builds"]["all"].as_array().map(|all| all.iter().rev().filter_map(|b| b.as_str()).map(|b| SoftwareVersion { version: b.to_string(), stable: true }).collect()).unwrap_or_default()
+        }
+        "spigot" | "bukkit" => {
+            net::get_json::<serde_json::Value>(&format!("{SPIGOT_VERSIONS}/{minecraft}.json")).await.map_err(|_| no_build(&software, minecraft))?;
+            vec![SoftwareVersion { version: minecraft.to_string(), stable: true }]
+        }
+        _ => {
+            if software == "fabric" && crate::minecraft::loaders::legacy_fabric(minecraft) {
+                return Err(Error::msg("Fabric servers need Minecraft 1.14 or newer"));
+            }
+            crate::minecraft::loaders::list(&software, minecraft).await?.into_iter().map(|v| SoftwareVersion { version: v.version, stable: v.stable }).collect()
+        }
     };
-    let marker = dir.join(".paper-build");
-    if std::fs::read_to_string(&marker).ok().as_deref() != Some(name) || !dir.join("paper.jar").is_file() {
-        reporter.phase(&format!("Downloading {name}"));
-        let _ = std::fs::remove_file(dir.join("paper.jar"));
-        net::download_all(vec![DownloadItem::new(url.to_string(), dir.join("paper.jar"), None, download["size"].as_u64())], reporter.progress(), false).await?;
-        std::fs::write(&marker, name)?;
+    if list.is_empty() {
+        return Err(no_build(&software, minecraft));
     }
-    Ok("paper.jar".into())
+    Ok(list)
+}
+
+pub async fn install_software(app: &AppHandle, id: &str, software: &str, version: &str, clean: bool) -> Result<HostedServer> {
+    let server = load_hosted(id)?;
+    {
+        let mut running = RUNNING.lock().map_err(|_| Error::msg("Server registry busy"))?;
+        if running.contains_key(id) {
+            return Err(Error::msg("Stop the server first"));
+        }
+        running.insert(id.to_string(), Running { state: "preparing".into(), input: None, pid: None });
+    }
+    set_state(app, id, "preparing", None);
+    let result = install_software_inner(app, server, software, version, clean).await;
+    set_state(app, id, "stopped", None);
+    result.map(|mut s| {
+        s.state = "stopped".into();
+        s
+    })
+}
+
+async fn install_software_inner(app: &AppHandle, mut server: HostedServer, software: &str, version: &str, clean: bool) -> Result<HostedServer> {
+    let software = valid_software(software)?;
+    let dir = hosted_dir(&server.id)?;
+    let mc = server.minecraft.clone();
+    let reporter = Reporter::new(app, format!("server:{}", server.id));
+    let version = if version.trim().is_empty() {
+        reporter.phase("Finding a version");
+        let list = software_versions(&mc, &software).await?;
+        list.iter().find(|v| v.stable).or(list.first()).map(|v| v.version.clone()).unwrap_or_default()
+    } else {
+        version.trim().to_string()
+    };
+    if let Ok(mut logs) = LOGS.lock() {
+        logs.insert(server.id.clone(), VecDeque::new());
+    }
+    push_logs(app, &server.id, vec![format!("Installing {} {version} for Minecraft {mc}", software_name(&software))]);
+    if clean {
+        reporter.phase("Cleaning server files");
+        clean_dir(&dir, &server)?;
+    }
+    let _lock = crate::game::INSTALL_LOCK.lock().await;
+    reporter.phase(&format!("Downloading Minecraft {mc} files"));
+    install::ensure_vanilla_json(&mc).await?;
+    let meta = version::load_local(&storage::versions_dir(), &mc)?;
+    reporter.phase("Preparing Java");
+    let java_path = java::select(meta.java_version.as_ref(), None, reporter.progress()).await?;
+    let tools = storage::cache_dir().join("server-installers");
+    std::fs::create_dir_all(&tools)?;
+    let jar = |name: &str| vec!["-jar".to_string(), name.to_string()];
+    let launch = match software.as_str() {
+        "vanilla" => {
+            vanilla_jar(&dir, &meta, &reporter).await?;
+            jar("server.jar")
+        }
+        "paper" | "folia" => {
+            let build: serde_json::Value = net::get_json(&format!("{PAPER_API}/{software}/versions/{mc}/builds/{version}")).await.map_err(|_| no_build(&software, &mc))?;
+            let download = &build["downloads"]["server:default"];
+            let url = download["url"].as_str().ok_or_else(|| no_build(&software, &mc))?;
+            let name = format!("{software}.jar");
+            reporter.phase(&format!("Downloading {} build {version}", software_name(&software)));
+            fresh_download(url, &dir.join(&name), download["size"].as_u64(), &reporter).await?;
+            jar(&name)
+        }
+        "purpur" => {
+            reporter.phase(&format!("Downloading Purpur build {version}"));
+            fresh_download(&format!("{PURPUR_API}/{mc}/{version}/download"), &dir.join("purpur.jar"), None, &reporter).await?;
+            jar("purpur.jar")
+        }
+        "spigot" | "bukkit" => {
+            let (_, major) = java::component_for(meta.java_version.as_ref());
+            reporter.phase(&format!("Preparing Java {major} Development Kit"));
+            let jdk = java::ensure_jdk(major, reporter.progress()).await?;
+            let build_tools = tools.join("BuildTools.jar");
+            let stale = std::fs::metadata(&build_tools).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age > Duration::from_secs(7 * 86400));
+            if stale {
+                reporter.phase("Downloading BuildTools");
+                fresh_download(BUILD_TOOLS, &build_tools, None, &reporter).await?;
+            }
+            let target = if software == "spigot" { "spigot" } else { "craftbukkit" };
+            reporter.phase(&format!("Building {} {mc}. This takes a few minutes", software_name(&software)));
+            let work = tools.join("buildtools-work");
+            std::fs::create_dir_all(&work)?;
+            let args = vec!["-jar".into(), build_tools.to_string_lossy().into_owned(), "--rev".into(), mc.clone(), "--compile".into(), target.into(), "--output-dir".into(), dir.to_string_lossy().into_owned()];
+            run_tool(app, &server.id, &jdk, &args, &work).await?;
+            let built = format!("{target}-{mc}.jar");
+            let name = format!("{software}.jar");
+            if dir.join(&built).is_file() {
+                std::fs::rename(dir.join(&built), dir.join(&name))?;
+            } else if !dir.join(&name).is_file() {
+                return Err(Error::msg(format!("BuildTools finished but {built} was not found")));
+            }
+            jar(&name)
+        }
+        "fabric" => {
+            let installers: Vec<serde_json::Value> = net::get_json(&format!("{FABRIC_META}/versions/installer")).await?;
+            let installer = installers.iter().find(|i| i["stable"].as_bool() == Some(true)).or(installers.first()).and_then(|i| i["version"].as_str()).ok_or_else(|| Error::msg("No Fabric installer found"))?;
+            vanilla_jar(&dir, &meta, &reporter).await?;
+            reporter.phase(&format!("Downloading Fabric {version}"));
+            fresh_download(&format!("{FABRIC_META}/versions/loader/{mc}/{version}/{installer}/server/jar"), &dir.join("fabric-server-launch.jar"), None, &reporter).await?;
+            jar("fabric-server-launch.jar")
+        }
+        "quilt" => {
+            let metadata = String::from_utf8_lossy(&net::get_bytes(&format!("{QUILT_INSTALLER}/maven-metadata.xml")).await?).to_string();
+            let latest = metadata.split("<release>").nth(1).and_then(|r| r.split("</release>").next()).map(str::trim).filter(|v| !v.is_empty()).ok_or_else(|| Error::msg("No Quilt installer found"))?.to_string();
+            let installer = tools.join(format!("quilt-installer-{latest}.jar"));
+            reporter.phase("Downloading the Quilt installer");
+            net::download_all(vec![DownloadItem::new(format!("{QUILT_INSTALLER}/{latest}/quilt-installer-{latest}.jar"), installer.clone(), None, None)], reporter.progress(), false).await?;
+            reporter.phase(&format!("Installing Quilt {version}"));
+            let args = vec!["-jar".into(), installer.to_string_lossy().into_owned(), "install".into(), "server".into(), mc.clone(), version.clone(), "--download-server".into(), format!("--install-dir={}", dir.to_string_lossy())];
+            run_tool(app, &server.id, &java_path, &args, &tools).await?;
+            jar("quilt-server-launch.jar")
+        }
+        _ => {
+            let url = match software.as_str() {
+                "forge" => format!("{FORGE_MAVEN}/{version}/forge-{version}-installer.jar"),
+                _ if version.starts_with("1.20.1-") => format!("{NEOFORGE_MAVEN}/forge/{version}/forge-{version}-installer.jar"),
+                _ => format!("{NEOFORGE_MAVEN}/neoforge/{version}/neoforge-{version}-installer.jar"),
+            };
+            let installer = tools.join(format!("{software}-{version}-installer.jar"));
+            reporter.phase(&format!("Downloading the {} installer", software_name(&software)));
+            net::download_all(vec![DownloadItem::new(url, installer.clone(), None, None)], reporter.progress(), false).await?;
+            reporter.phase(&format!("Installing {} {version}. This can take a minute", software_name(&software)));
+            let args = vec!["-jar".into(), installer.to_string_lossy().into_owned(), "--installServer".into(), dir.to_string_lossy().into_owned()];
+            run_tool(app, &server.id, &java_path, &args, &tools).await?;
+            forge_launch(&dir).ok_or_else(|| Error::msg(format!("{} installed, but Zip could not find how to start it", software_name(&software))))?
+        }
+    };
+    let _ = std::fs::write(dir.join("eula.txt"), "eula=true\n");
+    server.software = software.clone();
+    server.loader_version = if software == "vanilla" { String::new() } else { version.clone() };
+    server.launch = if software == "vanilla" { Vec::new() } else { launch };
+    storage::write_json(&dir.join(CONFIG_FILE), &server)?;
+    push_logs(app, &server.id, vec![format!("{} {version} is installed", software_name(&software))]);
+    reporter.phase("");
+    Ok(server)
+}
+
+async fn vanilla_jar(dir: &Path, meta: &version::VersionJson, reporter: &Reporter) -> Result<()> {
+    let jar = meta.downloads.as_ref().and_then(|d| d.get("server")).ok_or_else(|| Error::msg(format!("Mojang publishes no server for Minecraft {}", meta.id)))?;
+    net::download_all(vec![DownloadItem::new(jar.url.clone(), dir.join("server.jar"), jar.sha1.clone(), jar.size)], reporter.progress(), false).await
+}
+
+async fn fresh_download(url: &str, target: &Path, size: Option<u64>, reporter: &Reporter) -> Result<()> {
+    let partial = target.with_extension("download");
+    let _ = std::fs::remove_file(&partial);
+    net::download_all(vec![DownloadItem::new(url.to_string(), partial.clone(), None, size)], reporter.progress(), false).await?;
+    std::fs::rename(&partial, target)?;
+    Ok(())
+}
+
+fn forge_launch(dir: &Path) -> Option<Vec<String>> {
+    let script = std::fs::read_to_string(dir.join(if cfg!(windows) { "run.bat" } else { "run.sh" })).unwrap_or_default();
+    for line in script.lines().rev().filter(|l| !l.contains("--onlyCheckJava")) {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.first().is_some_and(|t| t.trim_matches('"').ends_with("java")) && tokens.iter().any(|t| t.starts_with("@libraries/") || *t == "-jar") {
+            let args: Vec<String> = tokens[1..].iter().filter(|t| !matches!(**t, "@user_jvm_args.txt" | "%*" | "\"$@\"" | "$@" | "nogui")).map(|t| t.to_string()).collect();
+            if !args.is_empty() {
+                return Some(args);
+            }
+        }
+    }
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| (n.starts_with("forge-") || n.starts_with("neoforge-")) && n.ends_with(".jar") && !n.contains("installer")).map(|n| vec!["-jar".into(), n])
+}
+
+fn clean_dir(dir: &Path, server: &HostedServer) -> Result<()> {
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        if entry.file_name() == CONFIG_FILE {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    std::fs::write(dir.join("eula.txt"), "eula=true\n")?;
+    std::fs::write(dir.join("server.properties"), properties(server))?;
+    Ok(())
+}
+
+async fn run_tool(app: &AppHandle, id: &str, java: &Path, args: &[String], cwd: &Path) -> Result<()> {
+    let mut command = tokio::process::Command::new(java);
+    command.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::platform::hide_console(&mut command);
+    let mut child = command.spawn().map_err(|e| Error::msg(format!("Could not start the installer: {e}")))?;
+    let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
+    for stream in [child.stdout.take().map(|s| Box::new(s) as Box<dyn AsyncRead + Unpin + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn AsyncRead + Unpin + Send>)].into_iter().flatten() {
+        let tx = line_tx.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut lines = BufReader::new(stream).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(line_tx);
+    let mut batch = Vec::new();
+    let mut ticker = tokio::time::interval(Duration::from_millis(250));
+    loop {
+        tokio::select! {
+            line = line_rx.recv() => match line {
+                Some(line) => batch.push(line),
+                None => break,
+            },
+            _ = ticker.tick() => push_logs(app, id, std::mem::take(&mut batch)),
+        }
+    }
+    push_logs(app, id, batch);
+    let status = child.wait().await?;
+    if !status.success() {
+        return Err(Error::msg(format!("The installer stopped with exit code {}. The console shows what went wrong.", status.code().unwrap_or(-1))));
+    }
+    Ok(())
 }
 
 pub fn hosted_delete(id: &str) -> Result<()> {
@@ -1114,23 +1394,26 @@ pub async fn start(app: AppHandle, id: String) -> Result<()> {
 }
 
 async fn spawn(app: &AppHandle, server: &HostedServer) -> Result<()> {
+    let mut server = server.clone();
+    if server.software != "vanilla" && server.launch.is_empty() {
+        let software = server.software.clone();
+        server = install_software_inner(app, server, &software, "", false).await?;
+    }
+    let server = &server;
     let dir = hosted_dir(&server.id)?;
     let reporter = Reporter::new(app, format!("server:{}", server.id));
-    let (java_path, jar_name) = {
+    let java_path = {
         let _lock = crate::game::INSTALL_LOCK.lock().await;
         reporter.phase(&format!("Downloading Minecraft {} server", server.minecraft));
         install::ensure_vanilla_json(&server.minecraft).await?;
         let meta = version::load_local(&storage::versions_dir(), &server.minecraft)?;
-        let jar_name = if server.software == "paper" {
-            paper_jar(&dir, &server.minecraft, &reporter).await?
-        } else {
-            let jar = meta.downloads.as_ref().and_then(|d| d.get("server")).ok_or_else(|| Error::msg(format!("Mojang publishes no server for Minecraft {}", server.minecraft)))?;
-            net::download_all(vec![DownloadItem::new(jar.url.clone(), dir.join("server.jar"), jar.sha1.clone(), jar.size)], reporter.progress(), false).await?;
-            "server.jar".to_string()
-        };
+        if server.software == "vanilla" {
+            vanilla_jar(&dir, &meta, &reporter).await?;
+        }
         reporter.phase("Preparing Java");
-        (java::select(meta.java_version.as_ref(), None, reporter.progress()).await?, jar_name)
+        java::select(meta.java_version.as_ref(), None, reporter.progress()).await?
     };
+    let launch = if server.software == "vanilla" || server.launch.is_empty() { vec!["-jar".to_string(), "server.jar".to_string()] } else { server.launch.clone() };
     if let Ok(mut online) = ONLINE.lock() {
         online.remove(&server.id);
     }
@@ -1146,7 +1429,9 @@ async fn spawn(app: &AppHandle, server: &HostedServer) -> Result<()> {
     }
     let mut command = tokio::process::Command::new(&java_path);
     command
-        .args([format!("-Xms{}M", (server.memory / 2).max(512)), format!("-Xmx{}M", server.memory), "-jar".into(), jar_name, "nogui".into()])
+        .args([format!("-Xms{}M", (server.memory / 2).max(512)), format!("-Xmx{}M", server.memory)])
+        .args(&launch)
+        .arg("nogui")
         .current_dir(&dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1377,5 +1662,13 @@ mod tests {
     fn motd_text() {
         let v = serde_json::json!({"text": "§aHello ", "extra": [{"text": "World"}, "!"]});
         assert_eq!(strip_codes(&flatten_text(&v)), "Hello World!");
+    }
+
+    #[test]
+    fn forge_launch_skips_java_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = "java -jar forge-1-shim.jar --onlyCheckJava\njava @user_jvm_args.txt @libraries/net/minecraftforge/forge/1/win_args.txt %*\n";
+        std::fs::write(dir.path().join(if cfg!(windows) { "run.bat" } else { "run.sh" }), script).unwrap();
+        assert_eq!(forge_launch(dir.path()).unwrap(), vec!["@libraries/net/minecraftforge/forge/1/win_args.txt"]);
     }
 }

@@ -4,6 +4,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import AccountHead from "../components/AccountHead.vue";
 import Modal from "../components/Modal.vue";
 import { icons } from "../icons";
+import { loaderIcons } from "../brand";
+import { presetUrl } from "../presets";
 import { api, errorText, formatPlaytime, loaderNames, type Account, type NewsItem } from "../api";
 import { useApp } from "../stores/app";
 import { useNotify } from "../stores/notify";
@@ -27,6 +29,11 @@ const instance = computed(() => app.quick);
 const game = computed(() => (instance.value ? app.games[instance.value.id] : undefined));
 const progress = computed(() => (instance.value ? app.progress[instance.value.id] : undefined));
 const account = computed(() => app.activeAccount);
+const art = computed(() => {
+  const i = instance.value;
+  if (!i) return "";
+  return presetUrl(i.icon) ?? app.iconFor(i) ?? loaderIcons[i.loader] ?? "";
+});
 
 const time = computed(() => now.value.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
 const date = computed(() => {
@@ -160,6 +167,12 @@ onUnmounted(() => {
   >
     <section class="hero panel" :class="{ plain: settings.s?.appearance.background === 'none' }">
       <div class="bg" :style="{ backgroundImage: `url(${icons.background})` }" />
+      <Transition name="art">
+        <div v-if="art" :key="art" class="inst-art" aria-hidden="true">
+          <img :src="art" class="glow" alt="" />
+          <img :src="art" class="pic" alt="" />
+        </div>
+      </Transition>
       <div class="hero-left">
         <h1><span class="h1-label">Latest Client Version:</span> <span class="h1-value">{{ app.versions?.latestRelease ?? "…" }}</span></h1>
         <div class="line ellipsis"><span class="k">Recent Instance:</span> <span class="v">{{ instance?.name ?? "none yet" }}</span></div>
@@ -352,6 +365,59 @@ onUnmounted(() => {
 
 .hero.plain .bg {
   display: none;
+}
+
+.inst-art {
+  position: absolute;
+  top: 58%;
+  right: max(21%, 380px);
+  height: 128%;
+  aspect-ratio: 1;
+  transform: translateY(-50%) rotate(-12deg);
+  pointer-events: none;
+}
+
+.inst-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.inst-art .glow {
+  transform: scale(1.35);
+  filter: blur(64px) saturate(2) brightness(1.2);
+  opacity: 0.7;
+}
+
+.inst-art .pic {
+  opacity: 0.85;
+  border-radius: 16%;
+  filter: drop-shadow(0 22px 40px rgba(0, 0, 0, 0.55));
+  -webkit-mask-image: linear-gradient(172deg, #000 38%, transparent 86%);
+  mask-image: linear-gradient(172deg, #000 38%, transparent 86%);
+}
+
+.art-enter-active,
+.art-leave-active {
+  transition: opacity var(--t-slow), transform var(--t-slow) var(--ease);
+}
+
+.art-leave-active {
+  position: absolute;
+}
+
+.art-enter-from,
+.art-leave-to {
+  opacity: 0;
+  transform: translateY(-46%) rotate(-18deg);
+}
+
+@media (max-width: 980px) {
+  .inst-art {
+    display: none;
+  }
 }
 
 .hero-left,

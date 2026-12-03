@@ -229,22 +229,36 @@ struct AdoptiumPackage {
 }
 
 pub async fn ensure_temurin(major: u32, progress: Arc<Progress>) -> Result<PathBuf> {
-    if !cfg!(windows) {
-        return Err(Error::msg(format!("Java {major} could not be prepared. Install Java {major} with your package manager and choose it in Settings > Minecraft.")));
+    temurin(major, "jre", progress).await
+}
+
+pub async fn ensure_jdk(major: u32, progress: Arc<Progress>) -> Result<PathBuf> {
+    let with_javac = |exe: &Path| exe.parent().is_some_and(|bin| bin.join(if cfg!(windows) { "javac.exe" } else { "javac" }).is_file());
+    if let Some(found) = detect().into_iter().find(|j| j.major == major && with_javac(Path::new(&j.path))) {
+        return Ok(PathBuf::from(found.path));
     }
-    let home = storage::runtimes_dir().join(format!("temurin-{major}"));
+    temurin(major, "jdk", progress).await
+}
+
+async fn temurin(major: u32, image: &str, progress: Arc<Progress>) -> Result<PathBuf> {
+    if !cfg!(windows) {
+        let what = if image == "jdk" { "a Java Development Kit (JDK)" } else { "Java" };
+        return Err(Error::msg(format!("Java {major} could not be prepared. Install {what} {major} with your package manager and choose it in Settings > Minecraft.")));
+    }
+    let home = storage::runtimes_dir().join(if image == "jdk" { format!("temurin-jdk-{major}") } else { format!("temurin-{major}") });
     let exe = java_in(&home);
     let marker = home.join(".zip-temurin");
     if exe.is_file() && marker.is_file() {
         return Ok(exe);
     }
-    let url = format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture=x64&image_type=jre&os=windows&vendor=eclipse");
-    let assets: Vec<AdoptiumAsset> = net::get_json_cached(&url, &format!("adoptium-{major}"), 24 * 3600).await?;
+    let url = format!("https://api.adoptium.net/v3/assets/latest/{major}/hotspot?architecture=x64&image_type={image}&os=windows&vendor=eclipse");
+    let key = if image == "jdk" { format!("adoptium-jdk-{major}") } else { format!("adoptium-{major}") };
+    let assets: Vec<AdoptiumAsset> = net::get_json_cached(&url, &key, 24 * 3600).await?;
     let asset = assets
         .into_iter()
         .find(|a| a.binary.package.name.ends_with(".zip") && a.binary.package.link.starts_with("https://github.com/adoptium/"))
         .ok_or_else(|| Error::msg(format!("No Temurin {major} runtime is published for Windows x64")))?;
-    let archive = storage::runtimes_dir().join(format!("temurin-{major}.zip"));
+    let archive = home.with_extension("zip");
     net::download_all(vec![DownloadItem::new(asset.binary.package.link.clone(), archive.clone(), None, Some(asset.binary.package.size))], progress, false).await?;
     let expected = asset.binary.package.checksum.to_ascii_lowercase();
     let archive_for_task = archive.clone();

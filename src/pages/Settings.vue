@@ -30,6 +30,15 @@ const editorOpen = ref(false);
 const installingUpdate = ref(false);
 const runtimeBusy = ref("");
 const accents = ["#7fcf8b", "#6fa8ff", "#c08cff", "#ff8fb1", "#ffb86b", "#ffe066", "#5fd3c6", "#e0e0e0"];
+const mainColors = ["#1f3a2b", "#1b2a4a", "#3a1f2b", "#2e2147", "#123a40", "#3d3420", "#0d0d0d", "#e9e4da"];
+const themeBg = computed(() => themes.find((t) => t.id === s.value.appearance.theme)?.bg ?? "#262626");
+
+function setMain(color: string | null) {
+  store.editUi((d) => {
+    if (color) d.background.color = color;
+    d.background.mode = color ? "color" : "theme";
+  });
+}
 
 const accountOptions = computed(() => app.accounts.map((a) => ({ value: a.id, label: a.name, hint: a.kind === "microsoft" ? "Microsoft" : "offline" })));
 const activeAccount = computed({
@@ -271,6 +280,14 @@ onMounted(() => {
             <div class="swatches">
               <button v-for="c in accents" :key="c" class="swatch" :class="{ on: s.appearance.accent === c }" :style="{ background: c }" :title="c" @click="s.appearance.accent = c" />
               <label class="swatch custom" title="Custom color"><input v-model="s.appearance.accent" type="color" /></label>
+            </div>
+          </div>
+          <div class="opt">
+            <div><b>Main color</b><small>The color behind every page. The first one follows the theme.</small></div>
+            <div class="swatches">
+              <button class="swatch" :class="{ on: store.ui.background.mode === 'theme' }" :style="{ background: themeBg }" title="Theme" @click="setMain(null)" />
+              <button v-for="c in mainColors" :key="c" class="swatch" :class="{ on: store.ui.background.mode === 'color' && store.ui.background.color === c }" :style="{ background: c }" :title="c" @click="setMain(c)" />
+              <label class="swatch custom" title="Custom color"><input type="color" :value="store.ui.background.color" @input="setMain(($event.target as HTMLInputElement).value)" /></label>
             </div>
           </div>
           <div class="opt">
