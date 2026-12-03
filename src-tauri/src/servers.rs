@@ -1220,6 +1220,10 @@ async fn install_software_inner(app: &AppHandle, mut server: HostedServer, softw
             forge_launch(&dir).ok_or_else(|| Error::msg(format!("{} installed, but Zip could not find how to start it", software_name(&software))))?
         }
     };
+    if !clean && server.software != software {
+        let notes = switch_files(&dir, &server, &software, &launch)?;
+        push_logs(app, &server.id, notes);
+    }
     let _ = std::fs::write(dir.join("eula.txt"), "eula=true\n");
     server.software = software.clone();
     server.loader_version = if software == "vanilla" { String::new() } else { version.clone() };
@@ -1228,6 +1232,47 @@ async fn install_software_inner(app: &AppHandle, mut server: HostedServer, softw
     push_logs(app, &server.id, vec![format!("{} {version} is installed", software_name(&software))]);
     reporter.phase("");
     Ok(server)
+}
+
+fn mod_family(software: &str) -> Option<&'static str> {
+    match software {
+        "fabric" | "quilt" => Some("fabric"),
+        "forge" => Some("forge"),
+        "neoforge" => Some("neoforge"),
+        _ => None,
+    }
+}
+
+fn has_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_some())
+}
+
+fn switch_files(dir: &Path, old: &HostedServer, software: &str, launch: &[String]) -> Result<Vec<String>> {
+    let mut notes = Vec::new();
+    if let Some(jar) = old.launch.iter().skip_while(|a| *a != "-jar").nth(1) {
+        if jar != "server.jar" && !launch.contains(jar) && !jar.contains(['/', '\\']) {
+            let _ = std::fs::remove_file(dir.join(jar));
+        }
+    }
+    let (from, to) = (mod_family(&old.software), mod_family(software));
+    if from == to {
+        return Ok(notes);
+    }
+    let mods = dir.join("mods");
+    if let Some(from) = from.filter(|_| has_files(&mods)) {
+        let aside = (1..).map(|n| if n == 1 { format!("mods-{from}") } else { format!("mods-{from}-{n}") }).find(|name| !dir.join(name).exists()).unwrap_or_default();
+        std::fs::rename(&mods, dir.join(&aside))?;
+        notes.push(format!("Moved the {} mods to the {aside} folder", software_name(&old.software)));
+    }
+    if let Some(to) = to {
+        let saved = format!("mods-{to}");
+        if !has_files(&mods) && dir.join(&saved).is_dir() {
+            let _ = std::fs::remove_dir(&mods);
+            std::fs::rename(dir.join(&saved), &mods)?;
+            notes.push(format!("Brought back the mods from the {saved} folder"));
+        }
+    }
+    Ok(notes)
 }
 
 async fn vanilla_jar(dir: &Path, meta: &version::VersionJson, reporter: &Reporter) -> Result<()> {
@@ -1662,6 +1707,29 @@ mod tests {
     fn motd_text() {
         let v = serde_json::json!({"text": "§aHello ", "extra": [{"text": "World"}, "!"]});
         assert_eq!(strip_codes(&flatten_text(&v)), "Hello World!");
+    }
+
+    #[test]
+    fn switching_loaders_keeps_mods_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        std::fs::create_dir_all(path.join("mods")).unwrap();
+        std::fs::write(path.join("mods/lithium.jar"), b"x").unwrap();
+        std::fs::write(path.join("fabric-server-launch.jar"), b"x").unwrap();
+        let fabric = HostedServer { software: "fabric".into(), launch: vec!["-jar".into(), "fabric-server-launch.jar".into()], ..Default::default() };
+        let forge_args = vec!["@libraries/forge/win_args.txt".to_string()];
+        assert_eq!(switch_files(path, &fabric, "forge", &forge_args).unwrap().len(), 1);
+        assert!(path.join("mods-fabric/lithium.jar").is_file());
+        assert!(!path.join("fabric-server-launch.jar").exists());
+        std::fs::create_dir_all(path.join("mods")).unwrap();
+        std::fs::write(path.join("mods/forge-mod.jar"), b"x").unwrap();
+        let forge = HostedServer { software: "forge".into(), launch: forge_args, ..Default::default() };
+        assert_eq!(switch_files(path, &forge, "quilt", &[]).unwrap().len(), 2);
+        assert!(path.join("mods/lithium.jar").is_file());
+        assert!(path.join("mods-forge/forge-mod.jar").is_file());
+        let quilt = HostedServer { software: "quilt".into(), ..Default::default() };
+        assert!(switch_files(path, &quilt, "fabric", &[]).unwrap().is_empty());
+        assert!(path.join("mods/lithium.jar").is_file());
     }
 
     #[test]

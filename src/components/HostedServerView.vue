@@ -365,6 +365,8 @@ type Preset = "stable" | "latest" | "custom";
 const install = reactive({ open: false, software: "vanilla" as ServerSoftware, preset: "stable" as Preset, custom: "", clean: false, state: "idle" as "idle" | "loading" | "busy" | "done", error: "", installed: "" });
 const installVersions = ref<SoftwareVersion[]>([]);
 const installName = computed(() => softwareInfo.find((s) => s.id === install.software)?.name ?? "");
+const modFamily = (id: string) => (id === "fabric" || id === "quilt" ? "fabric" : id === "forge" || id === "neoforge" ? id : "");
+const movesMods = computed(() => !install.clean && !!modFamily(props.server.software) && modFamily(props.server.software) !== modFamily(install.software));
 const numbered = computed(() => ["paper", "folia", "purpur"].includes(install.software));
 const versionLabel = (v: string) => (numbered.value ? `Build ${v}` : v);
 const versionOptions = computed(() => installVersions.value.map((v) => ({ value: v.version, label: versionLabel(v.version), hint: v.stable ? "stable" : "beta" })));
@@ -735,7 +737,7 @@ onUnmounted(() => window.clearTimeout(playerTimer));
       </template>
     </section>
 
-    <Modal v-if="install.open" :title="`Install ${installName}`" :width="470" :dismissable="install.state !== 'busy'" @close="closeInstall">
+    <Modal v-if="install.open" :title="`Install ${installName}`" :width="470" :dismissable="install.state !== 'busy'" :close-button="install.state !== 'busy'" @close="closeInstall">
       <div class="install">
         <template v-if="install.state === 'done'">
           <div class="installed">
@@ -765,6 +767,7 @@ onUnmounted(() => window.clearTimeout(playerTimer));
             <template v-else-if="chosenVersion">Installs {{ installName }} {{ versionLabel(chosenVersion) }}.</template>
           </p>
           <p v-if="install.software === 'spigot' || install.software === 'bukkit'" class="note">BuildTools compiles {{ installName }} on your PC. It downloads a Java Development Kit and Git, and takes a few minutes.</p>
+          <p v-if="movesMods" class="note">The {{ software.name }} mods move to the mods-{{ modFamily(server.software) }} folder, so they stay safe. Install {{ software.name }} again to bring them back.</p>
           <label class="check">
             <input v-model="install.clean" type="checkbox" :disabled="install.state !== 'idle'" />
             <span>Clean every server file first</span>

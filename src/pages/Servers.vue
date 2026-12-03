@@ -7,6 +7,7 @@ import KebabMenu, { type MenuItem } from "../components/KebabMenu.vue";
 import Modal from "../components/Modal.vue";
 import HostedServerView from "../components/HostedServerView.vue";
 import { api, errorText, rangeFill, softwareInfo, type HostedServer, type SavedServer, type ServerStatus } from "../api";
+import { softwareIcons } from "../brand";
 import { useApp } from "../stores/app";
 import { useNotify } from "../stores/notify";
 
@@ -387,7 +388,7 @@ onUnmounted(() => unlisten.forEach((u) => u()));
           <div class="info">
             <div class="line">
               <span class="name ellipsis">{{ server.name }}</span>
-              <span class="addr">{{ softwareName(server.software) }} {{ server.minecraft }} · {{ gb(server.memory) }} · port {{ server.port }}</span>
+              <span class="addr"><img :src="softwareIcons[server.software] ?? softwareIcons.vanilla" class="soft-icon" alt="" />{{ softwareName(server.software) }} {{ server.minecraft }} · {{ gb(server.memory) }} · port {{ server.port }}</span>
             </div>
             <div class="motd">
               {{ stateLabels[server.state] }}
@@ -586,6 +587,15 @@ onUnmounted(() => unlisten.forEach((u) => u()));
   color: var(--text-faint);
   font-style: italic;
   min-width: 0;
+}
+
+.soft-icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 5px;
+  border-radius: 3px;
+  object-fit: contain;
+  vertical-align: -2px;
 }
 
 .motd {

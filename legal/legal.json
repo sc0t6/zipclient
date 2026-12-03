@@ -1,6 +1,6 @@
 {
-  "version": "2026-11-02",
-  "effective": "2 November 2026",
+  "version": "2026-12-03",
+  "effective": "3 December 2026",
   "provider": "Krizuvo",
   "providerUrl": "https://www.krizuvo.xyz/",
   "contactEmail": "krizuvo@krizuvo.xyz",
@@ -35,7 +35,7 @@
         {
           "heading": "4. Third-party services and content",
           "body": [
-            "Zip connects to third-party services when you use features that need them, including Microsoft, Mojang, Modrinth, CurseForge, the Fabric, Quilt, Forge and NeoForge project servers, Eclipse Adoptium and GitHub. Your use of those services is governed by their own terms and privacy policies.",
+            "Zip connects to third-party services when you use features that need them, including Microsoft, Mojang, Modrinth, CurseForge, FTB, ATLauncher, Technic, the Fabric, Quilt, Forge and NeoForge project servers, PaperMC, PurpurMC, SpigotMC, Eclipse Adoptium and GitHub. Your use of those services is governed by their own terms and privacy policies.",
             "Mods, modpacks, resource packs, shaders, skins and the Horizon project are created by third parties. Krizuvo does not create, review or control them and is not responsible for their content, safety, licensing or behaviour. Install third-party content only from sources you trust and respect its licence."
           ]
         },
@@ -124,7 +124,7 @@
           "heading": "4. Connections to third parties",
           "body": [
             "When you use a feature that needs the internet, Zip connects directly from your computer to the service that provides it. That service receives your IP address and the technical request data, and processes it as an independent controller under its own privacy policy:",
-            "Microsoft and Xbox Live (sign-in, token refresh); Mojang and Minecraft services (game files, profile, skins, skin uploads, Minecraft news); Modrinth and CurseForge (searching and downloading content); the Fabric, Quilt, Forge and NeoForge servers (mod loader files); Eclipse Adoptium and GitHub (Java runtimes when needed); GitHub (Zip update checks, Zip news, Horizon downloads and Horizon mods).",
+            "Microsoft and Xbox Live (sign-in, token refresh); Mojang and Minecraft services (game files, profile, skins, skin uploads, Minecraft news); Modrinth, CurseForge, FTB, ATLauncher and Technic (searching and downloading content and modpacks); the Fabric, Quilt, Forge and NeoForge servers (mod loader files); PaperMC, PurpurMC and SpigotMC (server software for servers you host, where SpigotMC's BuildTools also downloads from Maven Central and GitHub); Eclipse Adoptium and GitHub (Java runtimes when needed); GitHub (Zip update checks, Zip news, Horizon downloads and Horizon mods).",
             "Minecraft itself, Horizon and any mods you install may process data under their own policies. Minecraft's own telemetry setting is found in the game's options."
           ]
         },
@@ -200,7 +200,7 @@
         {
           "heading": "Trademarks",
           "body": [
-            "Microsoft, Windows and Xbox are trademarks of Microsoft Corporation. Modrinth, CurseForge, Fabric, Quilt, Forge, NeoForge, Eclipse Adoptium, Temurin and GitHub are trademarks of their respective owners. These names are used only to describe compatibility. Their use does not imply endorsement."
+            "Microsoft, Windows and Xbox are trademarks of Microsoft Corporation. Modrinth, CurseForge, FTB, ATLauncher, Technic, Fabric, Quilt, Forge, NeoForge, Paper, Folia, Purpur, Spigot, Bukkit, Eclipse Adoptium, Temurin and GitHub are trademarks of their respective owners. These names are used only to describe compatibility. Their use does not imply endorsement."
           ]
         },
         {
