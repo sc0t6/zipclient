@@ -15,6 +15,7 @@ import lol.zipclient.hud.Modules;
 import lol.zipclient.platform.BaseScreen;
 import lol.zipclient.platform.Canvas;
 import lol.zipclient.platform.Gfx;
+import lol.zipclient.platform.Video;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -25,7 +26,7 @@ public class ZipScreen extends BaseScreen {
     private static final String[] TITLES = {"Home", "Modules", "Settings"};
     private static final Object[] ICONS = {Draw.ICON_HOME, Draw.ICON_MODULES, Draw.ICON_SETTINGS};
     private static final float[] UI_SCALES = {0.8f, 0.9f, 1f, 1.15f, 1.3f};
-    private static final boolean FAST_RENDER = exists("com.mojang.renderpearl.backend.opengl.GlDevice");
+    private static final boolean FAST_RENDER = Video.FAST_RENDER;
     private static final String[] UI_NAMES = {"80%", "90%", "100%", "115%", "130%"};
     private static final Module.Category[] FILTERS = {null, Module.Category.INFO, Module.Category.PVP, Module.Category.GAME, Module.Category.VISUAL};
     private static int lastPage = 1;
@@ -526,7 +527,7 @@ public class ZipScreen extends BaseScreen {
         segmentedLeft(g, t, x + 12, yy + rowH, Perf.PROFILES, profile, Perf::setProfile, "s-profile");
         lines(g, Perf.hardware(), Draw.SMALL, x + 12, yy + rowH + 24, w - 24, t.faint(), 1, 1f);
         yy += profH;
-        rowLabel(g, t, x, yy, w, 1, "Video settings", Perf.applied() ? "Set for " + tier.label + ". Undo puts yours back." : "Render distance, graphics and more for " + tier.label + ".");
+        rowLabel(g, t, x, yy, w, 1, "Video settings", Perf.applied() ? "Set for " + tier.label + ". Undo puts yours back." : "Uncapped FPS, render distance and graphics for " + tier.label + ".");
         Component label = Draw.ui(Perf.applied() ? "Undo" : "Apply", Draw.SEMI);
         float lw = Draw.width(label) + 22;
         button(g, t, label, x + w - 12 - lw, yy + rowH / 2f - 8, lw, 16, !Perf.applied(), "s-boost", () -> {
@@ -535,9 +536,9 @@ public class ZipScreen extends BaseScreen {
         });
         yy += rowH + 8;
 
-        int rows = FAST_RENDER ? 4 : 3;
+        int rows = FAST_RENDER ? 5 : 4;
         card(g, t, x, yy, w, rowH * rows, null, false);
-        rowLabel(g, t, x, yy, w, 0, "Background FPS", "Caps FPS at " + tier.backgroundFps + " when you tab out.");
+        rowLabel(g, t, x, yy, w, 0, "Background FPS", Perf.DYNAMIC_FPS ? "Dynamic FPS handles this." : "Caps FPS at " + tier.backgroundFps + " when you tab out.");
         toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.backgroundFps, "s-bgfps", () -> c.backgroundFps = !c.backgroundFps);
         yy += rowH;
         rowLabel(g, t, x, yy, w, 1, "Particle limit", tier.particlesPerTick > 0 ? "Up to " + tier.particlesPerTick + " new particles a tick" + (tier.particleDistance > 0 ? ", none past " + tier.particleDistance + " blocks." : ".") : "No limit on " + tier.label + ".");
@@ -546,8 +547,11 @@ public class ZipScreen extends BaseScreen {
         rowLabel(g, t, x, yy, w, 2, "Block entity culling", tier.blockEntityDistance > 0 ? "Hides chests, signs and heads past " + tier.blockEntityDistance + " blocks." : "Off on " + tier.label + ". Pick Mid or lower to use it.");
         toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.blockCulling, "s-blocks", () -> c.blockCulling = !c.blockCulling);
         yy += rowH;
+        rowLabel(g, t, x, yy, w, 3, "Occlusion culling", Perf.ENTITY_CULLING ? "Entity Culling handles this." : "Skips mobs and chests hidden behind walls.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.occlusion, "s-occlusion", () -> c.occlusion = !c.occlusion);
+        yy += rowH;
         if (FAST_RENDER) {
-            rowLabel(g, t, x, yy, w, 3, "Fast rendering", "Skips extra GPU work each frame. Restart to fully apply.");
+            rowLabel(g, t, x, yy, w, 4, "Fast rendering", Perf.alone() ? "Skips extra GPU work each frame." : "Some parts stay off while other mods are loaded.");
             toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.fastRender, "s-fast", () -> c.fastRender = !c.fastRender);
             yy += rowH;
         }
@@ -556,15 +560,6 @@ public class ZipScreen extends BaseScreen {
         lines(g, mods, Draw.SMALL, x + 12, yy + 8, w - 24, t.muted(), 2, 1f);
         yy += 30;
         return yy - y;
-    }
-
-    private static boolean exists(String name) {
-        try {
-            Class.forName(name, false, ZipScreen.class.getClassLoader());
-            return true;
-        } catch (ClassNotFoundException e) {
-            return false;
-        }
     }
 
     private float section(Canvas g, Theme t, float x, float y, String name) {

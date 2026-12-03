@@ -4,8 +4,13 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.Map;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.state.BlockState;
 
 public final class Video {
+    public static final boolean FAST_RENDER = true;
+
     private Video() {
     }
 
@@ -19,5 +24,9 @@ public final class Video {
         map.put("transparency", o.improvedTransparency());
         map.put("weather", o.weatherRadius());
         map.put("preset", o.graphicsPreset());
+    }
+
+    public static boolean opaque(BlockState state, BlockGetter level, BlockPos pos) {
+        return state.isSolidRender();
     }
 }

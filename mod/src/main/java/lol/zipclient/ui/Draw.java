@@ -3,6 +3,8 @@ package lol.zipclient.ui;
 import lol.zipclient.platform.Canvas;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import lol.zipclient.ZipClient;
 import lol.zipclient.platform.Gfx;
@@ -14,6 +16,7 @@ public final class Draw {
     private static final Minecraft MC = Minecraft.getInstance();
     private static final Map<Integer, Object> CIRCLES = new HashMap<>();
     private static final Map<Slice, Object> SLICES = new HashMap<>();
+    private static final LinkedHashMap<Box, Object> BOXES = new LinkedHashMap<>(64, 0.75f, true);
     private static final Map<String, Component> TEXTS = new HashMap<>();
     private static final Map<Component, Integer> WIDTHS = new IdentityHashMap<>();
     public static final String BODY = "inter";
@@ -40,8 +43,13 @@ public final class Draw {
     private static final String[] TAGS = {"2", "2p5", "3", "3p5", "4", "4p5", "5", "5p5", "6", "7", "8"};
     public static float alpha = 1f;
     public static float ui = 1f;
+    public static boolean cache;
+    private static int boxes;
 
     private record Slice(int r, int fill, int edge, int light) {
+    }
+
+    private record Box(int w, int h, int r, int fill, int edge, int light) {
     }
 
     private Draw() {
@@ -153,16 +161,37 @@ public final class Draw {
         Object cached = SLICES.get(key);
         if (cached != null || SLICES.size() > 256) return cached;
         int d = r * 2 + 1;
-        float half = d / 2f;
-        int[] img = new int[d * d];
-        for (int y = 0; y < d; y++) {
-            for (int x = 0; x < d; x++) {
+        Object id = Gfx.dynamic(ZipClient.ID, "dyn/slice_" + SLICES.size(), d, d, shape(d, d, r, fill, edge, light));
+        SLICES.put(key, id);
+        return id;
+    }
+
+    private static Object box(int w, int h, int r, int fill, int edge, int light) {
+        if (w * h > 65536) return null;
+        Box key = new Box(w, h, r, fill, edge, light);
+        Object cached = BOXES.get(key);
+        if (cached != null) return cached;
+        if (BOXES.size() >= 64) {
+            Iterator<Object> it = BOXES.values().iterator();
+            Gfx.release(it.next());
+            it.remove();
+        }
+        Object id = Gfx.dynamic(ZipClient.ID, "dyn/box_" + boxes++, w, h, shape(w, h, r, fill, edge, light));
+        BOXES.put(key, id);
+        return id;
+    }
+
+    private static int[] shape(int w, int h, int r, int fill, int edge, int light) {
+        float hw = w / 2f, hh = h / 2f;
+        int[] img = new int[w * h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
                 int in = 0;
                 int ring = 0;
                 for (int sy = 0; sy < 4; sy++) {
                     for (int sx = 0; sx < 4; sx++) {
-                        float qx = Math.abs(x + (sx + 0.5f) / 4f - half) - (half - r);
-                        float qy = Math.abs(y + (sy + 0.5f) / 4f - half) - (half - r);
+                        float qx = Math.abs(x + (sx + 0.5f) / 4f - hw) - (hw - r);
+                        float qy = Math.abs(y + (sy + 0.5f) / 4f - hh) - (hh - r);
                         float ox = Math.max(qx, 0), oy = Math.max(qy, 0);
                         float dist = (float) Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0) - r;
                         if (dist <= 0) {
@@ -173,13 +202,11 @@ public final class Draw {
                 }
                 int c = over(0, fill, in / 16f);
                 if (edge != 0) c = over(c, edge, ring / 16f);
-                if (light != 0 && y == 0 && x == r) c = over(c, light, 1);
-                img[y * d + x] = c;
+                if (light != 0 && y == 0 && x >= r && x < w - r) c = over(c, light, 1);
+                img[y * w + x] = c;
             }
         }
-        Object id = Gfx.dynamic(ZipClient.ID, "dyn/slice_" + SLICES.size(), d, d, img);
-        SLICES.put(key, id);
-        return id;
+        return img;
     }
 
     private static void nine(Canvas g, Object tex, int x0, int y0, int x1, int y1, int r, int color) {
@@ -220,8 +247,11 @@ public final class Draw {
         int x0 = Math.round(x * s), y0 = Math.round(y * s), x1 = Math.round((x + w) * s), y1 = Math.round((y + h) * s);
         int rr = Math.min(Math.round(r * s), Math.min(x1 - x0, y1 - y0) / 2);
         real(g);
-        Object tex = rr > 0 ? slice(rr, 0xFFFFFFFF, 0, 0) : null;
-        if (rr <= 0) {
+        Object whole = cache && rr > 0 ? box(x1 - x0, y1 - y0, rr, 0xFFFFFFFF, 0, 0) : null;
+        Object tex = rr > 0 && whole == null ? slice(rr, 0xFFFFFFFF, 0, 0) : null;
+        if (whole != null) {
+            g.blit(whole, x0, y0, 0, 0, x1 - x0, y1 - y0, x1 - x0, y1 - y0, x1 - x0, y1 - y0, color);
+        } else if (rr <= 0) {
             g.fill(x0, y0, x1, y1, color);
         } else if (tex != null) {
             nine(g, tex, x0, y0, x1, y1, rr, color);
@@ -303,7 +333,15 @@ public final class Draw {
             float s = scale();
             int x0 = Math.round(x * s), y0 = Math.round(y * s), x1 = Math.round((x + w) * s), y1 = Math.round((y + h) * s);
             int rr = Math.min(Math.round(r * s), Math.min(x1 - x0, y1 - y0) / 2);
-            Object tex = rr > 0 ? slice(rr, tint, edge, mix(edge, 0xFFFFFFFF, 0.45f)) : null;
+            int light = mix(edge, 0xFFFFFFFF, 0.45f);
+            Object whole = cache && rr > 0 ? box(x1 - x0, y1 - y0, rr, tint, edge, light) : null;
+            if (whole != null) {
+                real(g);
+                g.blit(whole, x0, y0, 0, 0, x1 - x0, y1 - y0, x1 - x0, y1 - y0, x1 - x0, y1 - y0, fade(0xFFFFFFFF));
+                pop(g);
+                return;
+            }
+            Object tex = rr > 0 ? slice(rr, tint, edge, light) : null;
             if (tex != null) {
                 real(g);
                 nine(g, tex, x0, y0, x1, y1, rr, fade(0xFFFFFFFF));

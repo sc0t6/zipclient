@@ -81,4 +81,8 @@ public final class Gfx {
     public static boolean motionBlur() {
         return true;
     }
+
+    public static void release(Object id) {
+        Minecraft.getInstance().getTextureManager().release((Identifier) id);
+    }
 }

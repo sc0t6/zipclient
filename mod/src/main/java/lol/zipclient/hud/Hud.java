@@ -43,7 +43,12 @@ public final class Hud {
             Draw.clearCaches();
             invalidate();
         }
-        drawAll(g, mc);
+        Draw.cache = true;
+        try {
+            drawAll(g, mc);
+        } finally {
+            Draw.cache = false;
+        }
     }
 
     public static void drawAll(Canvas g, Minecraft mc) {

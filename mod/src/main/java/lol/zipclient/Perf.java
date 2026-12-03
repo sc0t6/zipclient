@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import lol.zipclient.platform.Video;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
@@ -47,6 +48,8 @@ public final class Perf {
     private static final Map<String, Object[]> VIDEO = new LinkedHashMap<>();
 
     static {
+        VIDEO.put("fps", new Object[]{260, 260, 260, 260, 260});
+        VIDEO.put("vsync", new Object[]{false, false, false, false, false});
         VIDEO.put("render", new Object[]{6, 8, 12, 16, 24});
         VIDEO.put("simulation", new Object[]{5, 6, 8, 10, 12});
         VIDEO.put("graphics", new Object[]{"FAST", "FAST", "FANCY", "FANCY", "FANCY"});
@@ -64,6 +67,9 @@ public final class Perf {
         VIDEO.put("weather", new Object[]{3, 5, 8, 10, 10});
     }
 
+    public static final boolean DYNAMIC_FPS = FabricLoader.getInstance().isModLoaded("dynamic_fps");
+    public static final boolean ENTITY_CULLING = FabricLoader.getInstance().isModLoaded("entityculling");
+    private static final boolean PURE = pure();
     private static List<String> detected;
     private static Tier auto;
     private static String hardware = "";
@@ -86,6 +92,28 @@ public final class Perf {
             detected = out;
         }
         return detected;
+    }
+
+    private static boolean pure() {
+        for (ModContainer m : FabricLoader.getInstance().getAllMods()) {
+            String id = m.getMetadata().getId();
+            if (m.getContainingMod().isPresent() || id.equals("minecraft") || id.equals("java") || id.equals("fabricloader") || id.equals("mixinextras")) continue;
+            if (id.equals("fabric-api") || id.startsWith("fabric-") || id.equals(ZipClient.ID) || id.equals("modmenu")) continue;
+            return false;
+        }
+        return true;
+    }
+
+    public static boolean alone() {
+        return PURE;
+    }
+
+    public static boolean keepFramebuffer() {
+        return PURE && ZipClient.config().fastRender;
+    }
+
+    public static boolean occlusion() {
+        return !ENTITY_CULLING && ZipClient.config().occlusion;
     }
 
     public static int profile() {
@@ -177,7 +205,7 @@ public final class Perf {
     }
 
     public static int fps(int limit) {
-        if (!ZipClient.config().backgroundFps) return limit;
+        if (DYNAMIC_FPS || !ZipClient.config().backgroundFps) return limit;
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.isWindowActive()) return limit;
         return Math.min(limit, tier().backgroundFps);
@@ -194,12 +222,14 @@ public final class Perf {
     }
 
     public static boolean hidden(BlockEntity be) {
-        if (!inWorld || !ZipClient.config().blockCulling) return false;
+        if (!inWorld || be instanceof BeaconBlockEntity || be instanceof TheEndPortalBlockEntity) return false;
         int d = tier().blockEntityDistance;
-        if (d <= 0 || be instanceof BeaconBlockEntity || be instanceof TheEndPortalBlockEntity) return false;
-        BlockPos pos = be.getBlockPos();
-        double dx = pos.getX() + 0.5 - px, dy = pos.getY() + 0.5 - py, dz = pos.getZ() + 0.5 - pz;
-        return dx * dx + dy * dy + dz * dz > d * d;
+        if (d > 0 && ZipClient.config().blockCulling) {
+            BlockPos pos = be.getBlockPos();
+            double dx = pos.getX() + 0.5 - px, dy = pos.getY() + 0.5 - py, dz = pos.getZ() + 0.5 - pz;
+            if (dx * dx + dy * dy + dz * dz > d * d) return true;
+        }
+        return Occlusion.hidden(be);
     }
 
     public static boolean applied() {
@@ -208,6 +238,8 @@ public final class Perf {
 
     private static Map<String, OptionInstance<?>> options(Options o) {
         Map<String, OptionInstance<?>> map = new LinkedHashMap<>();
+        map.put("fps", o.framerateLimit());
+        map.put("vsync", o.enableVsync());
         map.put("render", o.renderDistance());
         map.put("simulation", o.simulationDistance());
         map.put("clouds", o.cloudStatus());

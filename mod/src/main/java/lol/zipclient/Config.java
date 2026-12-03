@@ -27,6 +27,7 @@ public final class Config {
     public boolean backgroundFps = true;
     public boolean particleLimit = true;
     public boolean blockCulling = true;
+    public boolean occlusion = true;
     public Map<String, ModuleConfig> modules = new LinkedHashMap<>();
     public Map<String, String> boostBackup;
 
