@@ -11,6 +11,7 @@ const product = conf.productName;
 const out = path.join(root, "release");
 const target = path.join(root, "src-tauri", "target", "release");
 const linux = process.platform === "linux";
+const prebuilt = process.argv.includes("--prebuilt");
 
 const buildEnv = path.join(root, "config", "build.env");
 if (fs.existsSync(buildEnv)) {
@@ -30,7 +31,7 @@ const signed = Boolean(env.TAURI_SIGNING_PRIVATE_KEY);
 
 const extra = signed ? "" : ` --config "{\\"bundle\\":{\\"createUpdaterArtifacts\\":false}}"`;
 console.log(signed ? "Signing updater artifacts." : "No signing key found: building without updater signatures.");
-execSync(`npx tauri build --bundles ${linux ? "deb,appimage" : "msi,nsis"}${extra}`, { cwd: root, env, stdio: "inherit" });
+if (!prebuilt) execSync(`npx tauri build --bundles ${linux ? "deb,appimage" : "msi,nsis"}${extra}`, { cwd: root, env, stdio: "inherit" });
 fs.mkdirSync(out, { recursive: true });
 
 const artifacts = linux
@@ -49,7 +50,8 @@ for (const [from, name] of artifacts) {
   const dest = path.join(out, name);
   fs.copyFileSync(from, dest);
   fs.rmSync(`${dest}.sig`, { force: true });
-  if (fs.existsSync(`${from}.sig`)) fs.copyFileSync(`${from}.sig`, `${dest}.sig`);
+  if (prebuilt && signed && name.includes("setup")) execSync(`npx tauri signer sign "${dest}"`, { cwd: root, env, stdio: "inherit" });
+  else if (!prebuilt && fs.existsSync(`${from}.sig`)) fs.copyFileSync(`${from}.sig`, `${dest}.sig`);
 }
 
 if (linux) {

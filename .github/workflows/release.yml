@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  push:
+    tags: ["V*", "v*"]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - name: Write build config
+        env:
+          ZIP_BUILD_ENV: ${{ secrets.ZIP_BUILD_ENV }}
+        run: printf '%s\n' "$ZIP_BUILD_ENV" > config/build.env
+
+      - name: Build app
+        run: npx tauri build --no-bundle
+
+      - name: Signing config
+        run: |
+          ws="${GITHUB_WORKSPACE//\\//}"
+          printf '{"bundle":{"createUpdaterArtifacts":false,"windows":{"signCommand":{"cmd":"node","args":["%s/scripts/sign.mjs","%%1"]}}}}' "$ws" > sign.conf.json
+
+      - name: Find files to sign
+        env:
+          ZIP_SIGN_MODE: collect
+          ZIP_SIGN_DIR: ${{ github.workspace }}/to-sign
+        run: |
+          rm -rf src-tauri/target/release/bundle
+          npx tauri bundle --bundles msi,nsis --config sign.conf.json
+          node scripts/sign.mjs src-tauri/target/release/zip-launcher.exe
+          ls -la to-sign
+
+      - uses: actions/upload-artifact@v7
+        id: app
+        with:
+          name: unsigned-app
+          path: to-sign/
+          if-no-files-found: error
+
+      - name: Sign app with SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'zipclient' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Build installers from signed files
+        env:
+          ZIP_SIGN_MODE: apply
+          ZIP_SIGN_DIR: ${{ github.workspace }}/signed
+        run: |
+          rm -rf src-tauri/target/release/bundle
+          npx tauri bundle --bundles msi,nsis --config sign.conf.json
+          node scripts/sign.mjs src-tauri/target/release/zip-launcher.exe
+          mkdir installers
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe installers/zip-setup-x64.exe
+          cp src-tauri/target/release/bundle/msi/*.msi installers/zip-setup-x64.msi
+
+      - uses: actions/upload-artifact@v7
+        id: installers
+        with:
+          name: unsigned-installers
+          path: installers/
+          if-no-files-found: error
+
+      - name: Sign installers with SignPath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'zipclient' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.installers.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-installers
+
+      - name: Package release
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cp signed-installers/zip-setup-x64.exe "$(ls src-tauri/target/release/bundle/nsis/*-setup.exe)"
+          cp signed-installers/zip-setup-x64.msi "$(ls src-tauri/target/release/bundle/msi/*.msi)"
+          mkdir -p release
+          git archive --format=zip --prefix=zipclient-mod/ -o release/zipclient-mod-source.zip HEAD:mod
+          node scripts/release.mjs --prebuilt
+          for f in release/*.exe release/*.msi; do
+            powershell -NoProfile -Command "\$s = Get-AuthenticodeSignature -LiteralPath '$f'; '{0}: {1} {2}' -f '$f', \$s.Status, \$s.SignerCertificate.Subject"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release/
+
+      - name: Draft GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "Zip Client - $GITHUB_REF_NAME" \
+            --notes "Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). [Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/CODE_SIGNING_POLICY.md)" \
+            release/latest.json release/zip-portable-x64.exe release/zip-setup-x64.exe release/zip-setup-x64.msi \
+            release/zipclient-mod-source.zip release/SHA256SUMS.txt
