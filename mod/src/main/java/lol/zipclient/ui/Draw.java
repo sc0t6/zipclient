@@ -28,6 +28,7 @@ public final class Draw {
     public static final Object ICON_MODULES = icon("modules");
     public static final Object ICON_SETTINGS = icon("settings");
     public static final Object ICON_LAYERS = icon("layers");
+    public static final Object ICON_PERFORMANCE = icon("performance");
     private static final String[] LOGO = {
             ".......##..........",
             "...................",

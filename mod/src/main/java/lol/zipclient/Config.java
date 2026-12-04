@@ -28,6 +28,14 @@ public final class Config {
     public boolean particleLimit = true;
     public boolean blockCulling = true;
     public boolean occlusion = true;
+    public boolean entityLimit = true;
+    public boolean chunkOptimizer = true;
+    public int chunkLoading;
+    public int unloads;
+    public boolean fastMath = true;
+    public boolean threads = true;
+    public boolean smartCache = true;
+    public boolean autoAdjust = true;
     public Map<String, ModuleConfig> modules = new LinkedHashMap<>();
     public Map<String, String> boostBackup;
 

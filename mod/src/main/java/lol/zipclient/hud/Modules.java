@@ -331,6 +331,10 @@ public final class Modules {
         return new float[]{sw - width - 5, bottom - k - 10, width + 4, k + 10};
     }
 
+    public static int health(int grade) {
+        return grade <= 0 ? GOOD : grade == 1 ? OKAY : BAD;
+    }
+
     public static int color(int ping) {
         return ping < 80 ? GOOD : ping < 160 ? OKAY : BAD;
     }

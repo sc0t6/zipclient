@@ -19,28 +19,42 @@ import net.minecraft.world.level.block.entity.TheEndPortalBlockEntity;
 
 public final class Perf {
     public enum Tier {
-        POTATO("Potato", 15, 40, 24, 16),
-        LOW("Low", 20, 100, 32, 24),
-        MID("Mid", 30, 250, 48, 0),
-        HIGH("High", 30, 800, 0, 0),
-        EXTREME("Extreme", 30, 0, 0, 0);
+        POTATO("Potato", 15, 40, 24, 16, 48, 6, 16, 1.5),
+        LOW("Low", 20, 100, 32, 24, 96, 7, 24, 2),
+        MID("Mid", 30, 250, 48, 0, 192, 9, 32, 3),
+        HIGH("High", 30, 800, 0, 0, 384, 11, 64, 4),
+        EXTREME("Extreme", 30, 0, 0, 0, 0, 14, 0, 6);
 
         public final String label;
         public final int backgroundFps;
         public final int particlesPerTick;
         public final int blockEntityDistance;
         public final int particleDistance;
+        public final int maxEntities;
+        public final double chunkMs;
+        public final int unloads;
+        public final double uploadMs;
 
-        Tier(String label, int backgroundFps, int particlesPerTick, int blockEntityDistance, int particleDistance) {
+        Tier(String label, int backgroundFps, int particlesPerTick, int blockEntityDistance, int particleDistance, int maxEntities, double chunkMs, int unloads, double uploadMs) {
             this.label = label;
             this.backgroundFps = backgroundFps;
             this.particlesPerTick = particlesPerTick;
             this.blockEntityDistance = blockEntityDistance;
             this.particleDistance = particleDistance;
+            this.maxEntities = maxEntities;
+            this.chunkMs = chunkMs;
+            this.unloads = unloads;
+            this.uploadMs = uploadMs;
         }
     }
 
     public static final String[] PROFILES = {"Auto", "Potato", "Low", "Mid", "High", "Extreme"};
+    public static final String[] LOADING = {"Auto", "Smooth", "Balanced", "Fast"};
+    public static final String[] UNLOADS = {"Auto", "16", "32", "64", "All"};
+    private static final double[] LOADING_MS = {0, 5, 7, 12};
+    private static final int[] UNLOAD_COUNTS = {0, 16, 32, 64, 0};
+    private static final float[] EASE = {1f, 0.75f, 0.5f, 0.35f};
+    public static boolean uploads;
     private static final String[] KNOWN = {
             "sodium", "lithium", "ferritecore", "immediatelyfast", "entityculling", "moreculling", "badoptimizations",
             "modernfix", "dynamic_fps", "c2me", "scalablelux", "krypton", "iris", "noisium", "asyncparticles", "threadtweak"
@@ -65,6 +79,7 @@ public final class Perf {
         VIDEO.put("leaves", new Object[]{false, false, true, true, true});
         VIDEO.put("transparency", new Object[]{false, false, false, false, false});
         VIDEO.put("weather", new Object[]{3, 5, 8, 10, 10});
+        VIDEO.put("chunks", new Object[]{"NONE", "NONE", "NONE", "NONE", "NONE"});
     }
 
     public static final boolean DYNAMIC_FPS = FabricLoader.getInstance().isModLoaded("dynamic_fps");
@@ -158,8 +173,8 @@ public final class Perf {
         int c = cores <= 2 ? 0 : cores <= 4 ? 1 : cores <= 6 ? 2 : cores <= 10 ? 3 : 4;
         int m = heap < 1400 ? 0 : heap < 2000 ? 1 : heap < 3000 ? 2 : heap < 5000 ? 3 : 4;
         auto = Tier.values()[Math.min(g, Math.min(c, m))];
-        String name = gpu == null || gpu.isBlank() ? "" : gpu.replaceAll("\\(R\\)|\\(TM\\)|\\(tm\\)|/PCIe/SSE2|/PCIe|NVIDIA |AMD |Intel ", "").replaceAll("\\s+", " ").trim() + " · ";
-        hardware = name + cores + " threads · " + String.format(Locale.ROOT, "%.1f", heap / 1024.0) + " GB for Minecraft";
+        String name = gpu == null || gpu.isBlank() ? "" : gpu.replaceAll("\\(R\\)|\\(TM\\)|\\(tm\\)|/PCIe/SSE2|/PCIe|NVIDIA |AMD |Intel ", "").replaceAll("\\s+", " ").trim() + ", ";
+        hardware = name + cores + " threads, " + String.format(Locale.ROOT, "%.1f", heap / 1024.0) + " GB for Minecraft";
     }
 
     static int gpuScore(String g) {
@@ -202,6 +217,54 @@ public final class Perf {
             pz = p.getZ();
         }
         if (!probed && mc.level != null) detect();
+        Auto.tick(mc);
+    }
+
+    public static int maxEntities() {
+        if (!ZipClient.config().entityLimit) return 0;
+        int base = tier().maxEntities;
+        int level = Auto.level();
+        if (level == 0) return base;
+        return Math.max(32, Math.round((base <= 0 ? 512 : base) * EASE[level]));
+    }
+
+    public static double chunkBudget() {
+        Config c = ZipClient.config();
+        if (!c.chunkOptimizer) return 7_000_000;
+        int i = Math.max(0, Math.min(c.chunkLoading, LOADING_MS.length - 1));
+        double ms = i == 0 ? tier().chunkMs : LOADING_MS[i];
+        if (Auto.level() >= 2) ms = Math.min(ms, 5);
+        return ms * 1_000_000;
+    }
+
+    public static int unloadLimit() {
+        Config c = ZipClient.config();
+        if (!c.chunkOptimizer || Auto.ram() > 0.8) return Integer.MAX_VALUE;
+        int i = Math.max(0, Math.min(c.unloads, UNLOAD_COUNTS.length - 1));
+        if (i == UNLOADS.length - 1) return Integer.MAX_VALUE;
+        int n = i == 0 ? tier().unloads : UNLOAD_COUNTS[i];
+        return n <= 0 ? Integer.MAX_VALUE : n;
+    }
+
+    public static int faceCache(int vanilla) {
+        return ZipClient.config().chunkOptimizer ? 8192 : vanilla;
+    }
+
+    public static int resorts() {
+        if (!ZipClient.config().chunkOptimizer) return 15;
+        int level = Auto.level();
+        int base = switch (tier()) {
+            case POTATO -> 4;
+            case LOW -> 6;
+            case MID -> 10;
+            default -> 15;
+        };
+        return Math.max(2, Math.round(base * EASE[level]));
+    }
+
+    public static long uploadBudget() {
+        if (!ZipClient.config().chunkOptimizer) return 0;
+        return (long) (tier().uploadMs * 1_000_000);
     }
 
     public static int fps(int limit) {
@@ -218,7 +281,10 @@ public final class Perf {
             double dx = x - px, dy = y - py, dz = z - pz;
             if (dx * dx + dy * dy + dz * dz > t.particleDistance * t.particleDistance) return false;
         }
-        return t.particlesPerTick <= 0 || ++spawned <= t.particlesPerTick;
+        int cap = t.particlesPerTick;
+        int level = Auto.level();
+        if (level > 0) cap = Math.round((cap <= 0 ? 1000 : cap) * EASE[level]);
+        return cap <= 0 || ++spawned <= cap;
     }
 
     public static boolean hidden(BlockEntity be) {
@@ -250,6 +316,7 @@ public final class Perf {
         map.put("mipmaps", o.mipmapLevels());
         map.put("entities", o.entityDistanceScaling());
         map.put("blur", o.menuBackgroundBlurriness());
+        map.put("chunks", o.prioritizeChunkUpdates());
         Video.options(o, map);
         return map;
     }

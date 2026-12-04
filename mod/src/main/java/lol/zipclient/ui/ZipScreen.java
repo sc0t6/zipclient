@@ -4,9 +4,12 @@ import com.mojang.blaze3d.platform.InputConstants;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.IntConsumer;
+import lol.zipclient.Auto;
 import lol.zipclient.Config;
+import lol.zipclient.Crowd;
 import lol.zipclient.Perf;
 import lol.zipclient.ZipClient;
 import lol.zipclient.hud.Hud;
@@ -23,8 +26,8 @@ import net.minecraft.util.FormattedCharSequence;
 
 public class ZipScreen extends BaseScreen {
     private static final int[] COLORS = {0xFFFFFFFF, 0xFF8EC5FF, 0xFFB7A6FF, 0xFF7CE3A8, 0xFFFFC38A, 0xFFFF9AC1, 0xFFFFE680, 0xFFFF7A7A};
-    private static final String[] TITLES = {"Home", "Modules", "Settings"};
-    private static final Object[] ICONS = {Draw.ICON_HOME, Draw.ICON_MODULES, Draw.ICON_SETTINGS};
+    private static final String[] TITLES = {"Home", "Modules", "Performance", "Settings"};
+    private static final Object[] ICONS = {Draw.ICON_HOME, Draw.ICON_MODULES, Draw.ICON_PERFORMANCE, Draw.ICON_SETTINGS};
     private static final float[] UI_SCALES = {0.8f, 0.9f, 1f, 1.15f, 1.3f};
     private static final boolean FAST_RENDER = Video.FAST_RENDER;
     private static final String[] UI_NAMES = {"80%", "90%", "100%", "115%", "130%"};
@@ -186,12 +189,11 @@ public class ZipScreen extends BaseScreen {
         Draw.logo(g, px + pw / 2f - Draw.logoWidth(logoPx) / 2f, py + 11, logoPx, 0xFFFFFFFF);
         tabs(g, t, px + pw / 2f, py + 36);
 
-        String title = editing != null ? editing.name : TITLES[page];
-        Draw.centered(g, Draw.ui(title, Draw.BOLD, 1.5f), px + pw / 2f, py + 74, t.text(), 1.5f, t.glass());
+        if (editing != null) Draw.centered(g, Draw.ui(editing.name, Draw.BOLD, 1.5f), px + pw / 2f, py + 74, t.text(), 1.5f, t.glass());
 
         float cx = px + 18;
         float cw = pw - 36;
-        float top = py + 96;
+        float top = py + (editing != null ? 96 : 72);
         float bottom = py + ph - 24;
         viewHeight = bottom - top;
         clipTop = top;
@@ -206,6 +208,7 @@ public class ZipScreen extends BaseScreen {
         if (editing != null) contentHeight = customise(g, t, editing, cx, cy, cw);
         else if (page == 0) contentHeight = home(g, t, cx, cy, cw);
         else if (page == 1) contentHeight = modules(g, t, cx, cy, cw);
+        else if (page == 2) contentHeight = performance(g, t, cx, cy, cw);
         else contentHeight = settings(g, t, cx, cy, cw);
         g.unscissor();
         Draw.alpha = baseAlpha;
@@ -235,23 +238,36 @@ public class ZipScreen extends BaseScreen {
         float bh = 22;
         float gap = 3;
         float pad = 4;
-        float w = bw * 3 + gap * 2 + pad * 2;
+        int n = TITLES.length;
+        float[] open = new float[n];
+        float[] ws = new float[n];
+        Component[] names = new Component[n];
+        float w = pad * 2 + gap * (n - 1);
+        for (int i = 0; i < n; i++) {
+            names[i] = Draw.ui(TITLES[i], Draw.SEMI);
+            open[i] = anim("tabw" + i, i == page && editing == null, 14);
+            ws[i] = bw + open[i] * (Draw.width(names[i]) + 6);
+            w += ws[i];
+        }
         float x = centerX - w / 2f;
         if (t.glass()) Draw.glass(g, x, y, w, bh + pad * 2, 11, t.pill(), t.cardEdge(), false);
         else Draw.rect(g, x, y, w, bh + pad * 2, 11, t.pill());
-        float target = x + pad + page * (bw + gap);
+        float target = x + pad;
+        for (int i = 0; i < page; i++) target += ws[i] + gap;
         if (Float.isNaN(tabX) || !animated()) tabX = target;
         else tabX += (target - tabX) * Math.min(1f, dt * 14f);
-        Draw.rect(g, tabX, y + pad, bw, bh, 8, t.pillActive());
-        for (int i = 0; i < 3; i++) {
-            float bx = x + pad + i * (bw + gap);
-            boolean hover = inside(mouseX, mouseY, bx, y + pad, bw, bh);
+        Draw.rect(g, tabX, y + pad, ws[page], bh, 8, t.pillActive());
+        float bx = x + pad;
+        for (int i = 0; i < n; i++) {
+            boolean hover = inside(mouseX, mouseY, bx, y + pad, ws[i], bh);
             float h = anim("tab" + i, hover && i != page, 18);
-            if (h > 0) Draw.rect(g, bx, y + pad, bw, bh, 8, Draw.withAlpha(0xFFFFFF, 0.08f * h));
+            if (h > 0) Draw.rect(g, bx, y + pad, ws[i], bh, 8, Draw.withAlpha(0xFFFFFF, 0.08f * h));
             int color = i == page ? 0xFFFFFFFF : Draw.mix(t.muted(), 0xFFFFFFFF, h);
-            Draw.icon(g, ICONS[i], bx + bw / 2f - 6.5f, y + pad + bh / 2f - 6.5f, 13, color);
+            Draw.icon(g, ICONS[i], bx + 8.5f, y + pad + bh / 2f - 6.5f, 13, color);
+            if (open[i] > 0.05f) Draw.string(g, names[i], bx + bw - 2, y + pad + bh / 2f - 4f, Draw.withAlpha(t.text(), open[i]), 1f, false);
             final int target2 = i;
-            hit(bx, y + pad, bw, bh, () -> go(target2), false);
+            hit(bx, y + pad, ws[i], bh, () -> go(target2), false);
+            bx += ws[i] + gap;
         }
     }
 
@@ -266,11 +282,11 @@ public class ZipScreen extends BaseScreen {
         Draw.string(g, Draw.ui("Welcome back, " + name, Draw.BOLD, 1.25f), x + 40, yy + 3, t.text(), 1.25f, t.glass());
         String where = mc.getCurrentServer() != null ? "Playing on " + mc.getCurrentServer().ip
                 : mc.hasSingleplayerServer() ? "Playing in singleplayer" : "Not in a world";
-        Draw.string(g, Draw.ui(where + "  ·  Zip Client " + ZipClient.version.split("\\+")[0], Draw.BODY), x + 40, yy + 19, t.muted(), 1f, false);
+        Draw.string(g, Draw.ui(where, Draw.BODY), x + 40, yy + 19, t.muted(), 1f, false);
+        Component ver = Draw.ui("Zip Client " + ZipClient.version.split("\\+")[0], Draw.SMALL);
+        Draw.string(g, ver, x + w - Draw.width(ver) - 2, yy + 5, t.faint(), 1f, false);
         yy += 42;
 
-        int on = 0;
-        for (Module m : Modules.ALL) if (m.enabled()) on++;
         int ping = 0;
         if (mc.getConnection() != null && mc.player != null) {
             var info = mc.getConnection().getPlayerInfo(mc.player.getUUID());
@@ -278,25 +294,23 @@ public class ZipScreen extends BaseScreen {
         }
         long secs = ZipClient.joined == 0 ? 0 : (System.currentTimeMillis() - ZipClient.joined) / 1000;
         String session = secs >= 3600 ? secs / 3600 + "h " + secs % 3600 / 60 + "m" : secs / 60 + "m " + secs % 60 + "s";
-        String[] labels = {"FPS", "PING", "MODULES", "SESSION"};
-        String[] values = {Integer.toString(mc.getFps()), ping + " ms", on + " / " + Modules.ALL.size(), session};
+        String[] labels = {"FPS", "Ping", "TPS", "Session"};
+        String[] values = {Integer.toString(mc.getFps()), ping + " ms", mc.level == null ? "-" : String.format(java.util.Locale.ROOT, "%.1f", Auto.tps()), session};
         float gap = 8;
         float sw = (w - gap * 3) / 4f;
         for (int i = 0; i < 4; i++) {
             float sx = x + i * (sw + gap);
             card(g, t, sx, yy, sw, 46, null, false);
             Draw.string(g, Draw.ui(labels[i], Draw.SMALL_SEMI), sx + 10, yy + 8, t.faint(), 1f, false);
-            int vc = i == 1 && mc.getConnection() != null ? Modules.color(ping) : t.text();
+            int vc = i == 1 && mc.getConnection() != null ? Modules.color(ping) : i == 2 && mc.level != null ? Modules.health(tpsGrade(Auto.tps())) : t.text();
             Draw.string(g, Draw.ui(values[i], Draw.SEMI, 1.45f), sx + 10, yy + 21, vc, 1.45f, false);
         }
         yy += 58;
 
-        Draw.string(g, Draw.ui("QUICK ACTIONS", Draw.SMALL_SEMI), x + 2, yy, t.faint(), 1f, false);
-        yy += 12;
         float aw = (w - gap * 2) / 3f;
         action(g, t, x, yy, aw, Draw.ICON_MODULES, "Edit HUD layout", "Drag your modules anywhere on the screen.", () -> Gfx.open(new HudEditScreen(this)));
         action(g, t, x + aw + gap, yy, aw, Draw.ICON_LAYERS, "Modules", "Keystrokes, compass, motion blur and more.", () -> go(1));
-        action(g, t, x + (aw + gap) * 2, yy, aw, Draw.ICON_SETTINGS, "Settings", "Style, menu size, colors and key binds.", () -> go(2));
+        action(g, t, x + (aw + gap) * 2, yy, aw, Draw.ICON_PERFORMANCE, "Performance", "Live FPS, TPS and memory, plus every speed setting.", () -> go(2));
         yy += 66;
 
         Component tip = Draw.ui("Press " + ZipClient.menuKey.getTranslatedKeyMessage().getString() + " to open Zip at any time.", Draw.BODY);
@@ -381,7 +395,7 @@ public class ZipScreen extends BaseScreen {
             float ph = Math.max(52, bh + 30);
             card(g, t, x, yy, w, ph, null, false);
             if (m.text().isEmpty()) m.refresh(minecraft);
-            Draw.string(g, Draw.ui("PREVIEW", Draw.SMALL_SEMI), x + 10, yy + 7, t.faint(), 1f, false);
+            Draw.string(g, Draw.ui("Preview", Draw.SMALL_SEMI), x + 10, yy + 7, t.faint(), 1f, false);
             Hud.draw(g, m, Modules.ALL.indexOf(m), Draw.snap(x + w / 2f - bw / 2f), Draw.snap(yy + 18 + (ph - 18) / 2f - bh / 2f), bw, bh);
             yy += ph + 10;
         } else {
@@ -466,7 +480,7 @@ public class ZipScreen extends BaseScreen {
         float rowH = 34;
         float yy = y;
 
-        yy = section(g, t, x, yy, "APPEARANCE");
+        yy = section(g, t, x, yy, "Appearance");
         card(g, t, x, yy, w, rowH * 5, null, false);
         rowLabel(g, t, x, yy, w, 0, "UI style", "How Zip menus and the HUD look.");
         segmented(g, t, x + w - 12, yy + rowH / 2f - 9, new String[]{"Normal", "Liquid Glass"}, c.glass ? 1 : 0, i -> {
@@ -509,16 +523,42 @@ public class ZipScreen extends BaseScreen {
         button(g, t, edit, x + w - 12 - ew, yy + rowH / 2f - 8, ew, 16, false, "s-edit", () -> Gfx.open(new HudEditScreen(this)));
         yy += rowH + 12;
 
-        yy = section(g, t, x, yy, "CONTROLS");
+        yy = section(g, t, x, yy, "Controls");
         card(g, t, x, yy, w, rowH * 2, null, false);
         rowLabel(g, t, x, yy, w, 0, "Open menu", "Click, then press a key. Backspace clears it.");
         keyButton(g, t, ZipClient.menuKey, x + w - 12, yy + rowH / 2f - 8, "k-menu");
         yy += rowH;
         rowLabel(g, t, x, yy, w, 1, "Edit HUD layout", "Jump straight into moving your modules.");
         keyButton(g, t, ZipClient.hudKey, x + w - 12, yy + rowH / 2f - 8, "k-hud");
-        yy += rowH + 12;
+        yy += rowH;
+        return yy - y;
+    }
 
-        yy = section(g, t, x, yy, "PERFORMANCE");
+    private static int tpsGrade(double tps) {
+        return tps >= 18 ? 0 : tps >= 12 ? 1 : 2;
+    }
+
+    private float performance(Canvas g, Theme t, float x, float y, float w) {
+        Config c = ZipClient.config();
+        float rowH = 34;
+        float yy = y;
+        boolean world = minecraft.level != null;
+        float gap = 8;
+        float vw3 = (w - gap * 2) / 3f;
+        int fps = minecraft.getFps();
+        double ram = Auto.ram();
+        vital(g, t, x, yy, vw3, "FPS", Integer.toString(fps), fps >= 60 ? 0 : fps >= 30 ? 1 : 2, 0);
+        vital(g, t, x + vw3 + gap, yy, vw3, minecraft.hasSingleplayerServer() ? "World TPS" : "Server TPS", world ? String.format(Locale.ROOT, "%.1f", Auto.tps()) : "-", world ? tpsGrade(Auto.tps()) : -1, 1);
+        vital(g, t, x + (vw3 + gap) * 2, yy, vw3, "Memory", Math.round(ram * 100) + "%", ram < 0.7 ? 0 : ram < 0.85 ? 1 : 2, 2);
+        yy += 68;
+        int level = Auto.level();
+        String status = !c.autoAdjust ? "Auto adjust is off. Turn it on below to react to lag and low memory."
+                : !world ? "Auto adjust starts when you join a world."
+                : level == 0 ? "Auto adjust is watching TPS and memory. Nothing needs to change."
+                : "Auto adjust is easing off because " + Auto.reason() + ".";
+        lines(g, status, Draw.SMALL, x + 2, yy, w - 4, level > 0 && c.autoAdjust ? Modules.health(level >= 2 ? 2 : 1) : t.muted(), 2, 1f);
+        yy += 20;
+
         Perf.Tier tier = Perf.tier();
         int profile = Perf.profile();
         float profH = rowH + 44;
@@ -534,32 +574,94 @@ public class ZipScreen extends BaseScreen {
             if (Perf.applied()) Perf.undo();
             else Perf.apply();
         });
-        yy += rowH + 8;
+        yy += rowH + 12;
 
-        int rows = FAST_RENDER ? 5 : 4;
+        yy = section(g, t, x, yy, "Rendering");
+        int rows = FAST_RENDER ? 6 : 5;
         card(g, t, x, yy, w, rowH * rows, null, false);
-        rowLabel(g, t, x, yy, w, 0, "Background FPS", Perf.DYNAMIC_FPS ? "Dynamic FPS handles this." : "Caps FPS at " + tier.backgroundFps + " when you tab out.");
-        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.backgroundFps, "s-bgfps", () -> c.backgroundFps = !c.backgroundFps);
-        yy += rowH;
-        rowLabel(g, t, x, yy, w, 1, "Particle limit", tier.particlesPerTick > 0 ? "Up to " + tier.particlesPerTick + " new particles a tick" + (tier.particleDistance > 0 ? ", none past " + tier.particleDistance + " blocks." : ".") : "No limit on " + tier.label + ".");
-        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.particleLimit, "s-particles", () -> c.particleLimit = !c.particleLimit);
-        yy += rowH;
-        rowLabel(g, t, x, yy, w, 2, "Block entity culling", tier.blockEntityDistance > 0 ? "Hides chests, signs and heads past " + tier.blockEntityDistance + " blocks." : "Off on " + tier.label + ". Pick Mid or lower to use it.");
-        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.blockCulling, "s-blocks", () -> c.blockCulling = !c.blockCulling);
-        yy += rowH;
-        rowLabel(g, t, x, yy, w, 3, "Occlusion culling", Perf.ENTITY_CULLING ? "Entity Culling handles this." : "Skips mobs and chests hidden behind walls.");
-        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.occlusion, "s-occlusion", () -> c.occlusion = !c.occlusion);
-        yy += rowH;
+        int r = 0;
         if (FAST_RENDER) {
-            rowLabel(g, t, x, yy, w, 4, "Fast rendering", Perf.alone() ? "Skips extra GPU work each frame." : "Some parts stay off while other mods are loaded.");
+            rowLabel(g, t, x, yy, w, r++, "Fast rendering", Perf.alone() ? "Skips extra GPU work each frame." : "Some parts stay off while other mods are loaded.");
             toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.fastRender, "s-fast", () -> c.fastRender = !c.fastRender);
             yy += rowH;
         }
+        rowLabel(g, t, x, yy, w, r++, "Occlusion culling", Perf.ENTITY_CULLING ? "Entity Culling handles this." : "Skips mobs and chests hidden behind walls.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.occlusion, "s-occlusion", () -> c.occlusion = !c.occlusion);
+        yy += rowH;
+        int max = Perf.maxEntities();
+        String crowd = !c.entityLimit ? "Draws every mob and item in view." : max <= 0 ? "No limit on " + tier.label + ". Players always show."
+                : "Draws the nearest " + max + ". " + (Crowd.hiddenCount() > 0 ? Crowd.hiddenCount() + " far ones hidden now." : "Players always show.");
+        rowLabel(g, t, x, yy, w, r++, "Entity limit", crowd);
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.entityLimit, "s-crowd", () -> c.entityLimit = !c.entityLimit);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, r++, "Block entity culling", tier.blockEntityDistance > 0 ? "Hides chests, signs and heads past " + tier.blockEntityDistance + " blocks." : "Off on " + tier.label + ". Pick Mid or lower to use it.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.blockCulling, "s-blocks", () -> c.blockCulling = !c.blockCulling);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, r++, "Particle limit", tier.particlesPerTick > 0 ? "Up to " + tier.particlesPerTick + " new particles a tick" + (tier.particleDistance > 0 ? ", none past " + tier.particleDistance + " blocks." : ".") : "No limit on " + tier.label + ".");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.particleLimit, "s-particles", () -> c.particleLimit = !c.particleLimit);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, r, "Fast math", "Quicker sine and cosine for animations. Movement stays exact.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.fastMath, "s-math", () -> c.fastMath = !c.fastMath);
+        yy += rowH + 12;
+
+        yy = section(g, t, x, yy, "Chunks");
+        card(g, t, x, yy, w, rowH * 3, null, false);
+        rowLabel(g, t, x, yy, w, 0, "Chunk optimizer", Perf.uploads ? "Builds chunks faster and spreads uploads over frames." : "Builds chunks faster and limits water and glass sorting.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.chunkOptimizer, "s-chunks", () -> c.chunkOptimizer = !c.chunkOptimizer);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 1, "Chunk loading", c.chunkOptimizer ? Math.round(Perf.chunkBudget() / 1e5) / 10.0 + " ms a tick for new chunks." : "Uses the Minecraft default.");
+        segmented(g, t, x + w - 12, yy + rowH / 2f - 9, Perf.LOADING, c.chunkLoading, i -> c.chunkLoading = i, "s-loading");
+        yy += rowH;
+        int unloads = Perf.unloadLimit();
+        rowLabel(g, t, x, yy, w, 2, "Unloads per tick", !c.chunkOptimizer || unloads == Integer.MAX_VALUE ? "No limit. Singleplayer worlds only." : "Up to " + unloads + " chunks. Singleplayer worlds only.");
+        segmented(g, t, x + w - 12, yy + rowH / 2f - 9, Perf.UNLOADS, c.unloads, i -> c.unloads = i, "s-unloads");
+        yy += rowH + 12;
+
+        yy = section(g, t, x, yy, "Memory and threads");
+        card(g, t, x, yy, w, rowH * 4, null, false);
+        rowLabel(g, t, x, yy, w, 0, "Auto adjust", "Eases off when TPS drops or memory runs low.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.autoAdjust, "s-auto", () -> c.autoAdjust = !c.autoAdjust);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 1, "Smart cache", "Keeps lookups in memory and frees them when memory runs low.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.smartCache, "s-cache", () -> c.smartCache = !c.smartCache);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 2, "Thread priority", "Puts the game ahead of background work.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.threads, "s-threads", () -> c.threads = !c.threads);
+        yy += rowH;
+        rowLabel(g, t, x, yy, w, 3, "Background FPS", Perf.DYNAMIC_FPS ? "Dynamic FPS handles this." : "Caps FPS at " + tier.backgroundFps + " when you tab out.");
+        toggle(g, t, x + w - 36, yy + rowH / 2f - 6.5f, c.backgroundFps, "s-bgfps", () -> c.backgroundFps = !c.backgroundFps);
+        yy += rowH;
         List<String> found = Perf.detected();
-        String mods = found.isEmpty() ? "No optimization mods found. Sodium and Lithium help the most." : "Working with " + String.join(", ", found) + ".";
+        String mods = found.isEmpty() ? "No other optimization mods found. Zip turns off its own copy of a feature when one is." : "Working with " + String.join(", ", found) + ".";
         lines(g, mods, Draw.SMALL, x + 12, yy + 8, w - 24, t.muted(), 2, 1f);
         yy += 30;
         return yy - y;
+    }
+
+    private void vital(Canvas g, Theme t, float x, float y, float w, String label, String value, int grade, int kind) {
+        float h = 60;
+        card(g, t, x, y, w, h, null, false);
+        if (!visible(y, h)) return;
+        Draw.string(g, Draw.ui(label, Draw.SMALL_SEMI), x + 10, y + 8, t.faint(), 1f, false);
+        Draw.string(g, Draw.ui(value, Draw.SEMI, 1.45f), x + 10, y + 19, grade < 0 ? t.text() : Modules.health(grade), 1.45f, false);
+        int n = Auto.filled();
+        float top = kind == 1 ? 20 : 1;
+        if (kind == 0) {
+            top = 0;
+            for (int i = 0; i < n; i++) top = Math.max(top, Auto.fps(i));
+        }
+        if (n == 0 || top <= 0) return;
+        float gx = x + 10;
+        float gw = w - 20;
+        float gh = 13;
+        float gy = y + h - gh - 8;
+        float bar = gw / Auto.SAMPLES;
+        for (int i = 0; i < n; i++) {
+            float v = kind == 0 ? Auto.fps(i) : kind == 1 ? Auto.tpsAt(i) : Auto.ramAt(i);
+            float bh = Math.max(1, Math.min(1f, v / top) * gh);
+            int color = i == n - 1 ? Modules.health(Math.max(grade, 0)) : t.track();
+            Draw.rect(g, gx + gw - (n - i) * bar, gy + gh - bh, Math.max(0.5f, bar - 0.5f), bh, 0, color);
+        }
     }
 
     private float section(Canvas g, Theme t, float x, float y, String name) {

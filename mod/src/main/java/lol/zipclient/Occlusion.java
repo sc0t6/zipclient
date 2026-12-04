@@ -31,6 +31,7 @@ public final class Occlusion {
     private static Thread thread;
     private static Level last;
     private static long cleared;
+    private static volatile boolean trim;
 
     private static final class Slot {
         volatile long seen;
@@ -59,6 +60,10 @@ public final class Occlusion {
 
     public static boolean hidden(BlockEntity be) {
         return Perf.occlusion() && check(be);
+    }
+
+    public static void trim() {
+        trim = true;
     }
 
     private static boolean check(Object target) {
@@ -111,8 +116,10 @@ public final class Occlusion {
         }
         double x = cx, y = cy, z = cz;
         long now = System.nanoTime();
-        if (now - cleared > 500_000_000L || OPAQUE.size() > 200_000) {
+        if (trim || now - cleared > 500_000_000L || OPAQUE.size() > 200_000) {
             OPAQUE.clear();
+            if (trim) OPAQUE.trim();
+            trim = false;
             cleared = now;
         }
         boolean inside = opaque(level, Mth.floor(x), Mth.floor(y), Mth.floor(z));

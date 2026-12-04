@@ -2,6 +2,6 @@
   "required": true,
   "package": "lol.zipclient.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["PlayerTabOverlayMixin", "NametagMixin", "MotionBlurMixin", "BufferStorageMixin", "FrameClearMixin", "ClearSkipMixin", "CulledEntityMixin", "FpsMixin", "BlockEntityCullMixin", "PassMixin"],
+  "client": ["PlayerTabOverlayMixin", "NametagMixin", "MotionBlurMixin", "BufferStorageMixin", "FrameClearMixin", "ClearSkipMixin", "CulledEntityMixin", "FpsMixin", "BlockEntityCullMixin", "PassMixin", "FastMathMixin", "LayerMixin"],
   "injectors": { "defaultRequire": 1 }
 }
