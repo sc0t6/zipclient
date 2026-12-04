@@ -92,6 +92,7 @@ const creating = ref(false);
 const optimized = ref(true);
 const memoryWarning = ref(true);
 const fastLaunch = ref(false);
+const sandbox = ref(false);
 const preset = ref<OptimizePreset | null>(null);
 let presetTimer = 0;
 
@@ -173,7 +174,7 @@ async function create() {
     const tuned = !horizon && optimized.value ? preset.value ?? (await api.optimizePreset(minecraft.value, loader.value).catch(() => null)) : null;
     const final = await api.updateInstance(instance.id, {
       icon: icon.value,
-      ...(horizon ? {} : { memoryWarning: memoryWarning.value, fastLaunch: fastLaunch.value }),
+      ...(horizon ? {} : { memoryWarning: memoryWarning.value, fastLaunch: fastLaunch.value, sandbox: sandbox.value }),
       ...(tuned ? { memoryMin: tuned.memoryMin, memoryMax: tuned.memoryMax, jvmArgs: tuned.jvmArgs } : {}),
       ...(zipOn.value ? { zipClient: true } : {}),
     });
@@ -328,6 +329,13 @@ onMounted(() => {
             <small>Skips file checks and launches straight away. First launch still checks once, then checks turn off.</small>
           </div>
           <Toggle v-model="fastLaunch" label="Improve loading speeds" />
+        </div>
+        <div class="opt">
+          <div class="grow">
+            <b>Sandbox <span class="beta">BETA</span></b>
+            <small>Minecraft and its mods can only open this instance's folder and the game files. The rest of your PC stays private. Not fully tested yet, so keep backups.</small>
+          </div>
+          <Toggle v-model="sandbox" label="Sandbox" />
         </div>
       </div>
       <label class="label">Group (optional)</label>
@@ -488,6 +496,18 @@ onMounted(() => {
 .opt b {
   font-size: calc(12px * var(--text-scale, 1));
   display: block;
+}
+
+.beta {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: calc(9px * var(--text-scale, 1));
+  font-weight: 700;
+  vertical-align: 1px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
 }
 
 .opt small {

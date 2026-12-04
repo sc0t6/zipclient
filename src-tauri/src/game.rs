@@ -397,10 +397,21 @@ async fn prepare_and_spawn(app: &AppHandle, instance_id: &str, server: Option<St
     let _ = writeln!(log_file, "Arguments: {shown}");
     diagnostics::info(&format!("Launching {} ({}) using {}", instance.name, instance.version_id, java_path.display()));
 
-    let mut command = tokio::process::Command::new(&java_path);
-    command.args(&args).current_dir(&game_dir).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let sandboxed = instance.sandbox && instance.loader != "horizon";
+    let (mut command, ruleset) = if sandboxed {
+        crate::sandbox::command(&instance.id, &game_dir, &java_path, &args)?
+    } else {
+        let mut command = tokio::process::Command::new(&java_path);
+        command.args(&args);
+        (command, None)
+    };
+    if sandboxed {
+        let _ = writeln!(log_file, "Sandbox: on (beta)");
+    }
+    command.current_dir(&game_dir).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     crate::platform::hide_console(&mut command);
     let mut child = command.spawn().map_err(|e| Error::msg(format!("Could not start the game ({}): {e}", java_path.display())))?;
+    drop(ruleset);
     if let (Some(session), Some(mut pipe)) = (stdin, child.stdin.take()) {
         use tokio::io::AsyncWriteExt;
         pipe.write_all(session.as_bytes()).await?;

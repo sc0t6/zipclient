@@ -48,6 +48,7 @@ pub struct Instance {
     pub zip_client: bool,
     pub memory_warning: bool,
     pub fast_launch: bool,
+    pub sandbox: bool,
     pub checked: bool,
     pub created: u64,
     pub last_played: u64,
@@ -210,6 +211,7 @@ pub struct InstancePatch {
     pub zip_client: Option<bool>,
     pub memory_warning: Option<bool>,
     pub fast_launch: Option<bool>,
+    pub sandbox: Option<bool>,
     pub icon: Option<String>,
 }
 
@@ -295,6 +297,9 @@ pub fn update(id: &str, patch: InstancePatch) -> Result<Instance> {
     if let Some(fast) = patch.fast_launch.filter(|f| *f != instance.fast_launch) {
         instance.fast_launch = fast;
         instance.checked = false;
+    }
+    if let Some(sandbox) = patch.sandbox {
+        instance.sandbox = sandbox;
     }
     if let Some(enabled) = patch.zip_client {
         if enabled && !crate::zipclient::status_for(&instance.minecraft, &instance.loader).available {

@@ -32,6 +32,7 @@ const form = reactive({
   zipClient: props.instance.zip_client,
   memoryWarning: props.instance.memory_warning,
   fastLaunch: props.instance.fast_launch,
+  sandbox: props.instance.sandbox,
 });
 const java = ref<JavaInstall[]>([]);
 const zip = ref<ZipClientStatus | null>(null);
@@ -70,6 +71,7 @@ function patch(): InstancePatch {
     zipClient: form.zipClient,
     memoryWarning: form.memoryWarning,
     fastLaunch: form.fastLaunch,
+    sandbox: form.sandbox,
   };
 }
 
@@ -196,6 +198,13 @@ onMounted(async () => {
         </div>
         <Toggle v-model="form.fastLaunch" label="Improve loading speeds" />
       </div>
+      <div class="row between">
+        <div>
+          <h4>Sandbox <span class="beta">BETA</span></h4>
+          <div class="note">Minecraft and its mods can only open this instance's folder and the game files. The rest of your PC stays private. Not fully tested yet, so keep backups.</div>
+        </div>
+        <Toggle v-model="form.sandbox" label="Sandbox" />
+      </div>
     </section>
     <section>
       <h4>Java</h4>
@@ -277,6 +286,18 @@ section {
   gap: 6px;
   flex: none;
   box-shadow: inset 0 1px 0 var(--hairline);
+}
+
+.beta {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: calc(9px * var(--text-scale, 1));
+  font-weight: 700;
+  vertical-align: 1px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
 }
 
 h4 {

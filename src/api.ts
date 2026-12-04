@@ -138,6 +138,7 @@ export interface Instance {
   zip_client: boolean;
   memory_warning: boolean;
   fast_launch: boolean;
+  sandbox: boolean;
   checked: boolean;
   created: number;
   last_played: number;
@@ -164,6 +165,7 @@ export interface InstancePatch {
   zipClient?: boolean;
   memoryWarning?: boolean;
   fastLaunch?: boolean;
+  sandbox?: boolean;
   icon?: string;
 }
 
