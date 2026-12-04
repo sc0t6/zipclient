@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 pub const SETTINGS_SCHEMA: u32 = 3;
-pub const THEMES: [&str; 6] = ["dark", "oled", "midnight", "ember", "forest", "light"];
+pub const THEMES: [&str; 7] = ["winter", "dark", "oled", "midnight", "ember", "forest", "light"];
 
 static ROOT: OnceLock<(PathBuf, bool)> = OnceLock::new();
 static SETTINGS: OnceLock<RwLock<Settings>> = OnceLock::new();
@@ -181,13 +181,16 @@ pub struct AppearanceSettings {
     pub background_dim: f64,
     pub follow_system_motion: bool,
     pub nav: String,
+    pub snow: String,
+    pub snow_size: f64,
+    pub snow_speed: f64,
     pub ui: serde_json::Value,
 }
 
 impl Default for AppearanceSettings {
     fn default() -> Self {
         AppearanceSettings {
-            theme: "dark".into(),
+            theme: "winter".into(),
             accent: "#7fcf8b".into(),
             scale: 1.25,
             animations: "full".into(),
@@ -195,6 +198,9 @@ impl Default for AppearanceSettings {
             background_dim: 0.78,
             follow_system_motion: true,
             nav: "top".into(),
+            snow: "winter".into(),
+            snow_size: 1.0,
+            snow_speed: 1.0,
             ui: serde_json::json!({}),
         }
     }
@@ -318,6 +324,11 @@ impl Settings {
         if !matches!(s.appearance.nav.as_str(), "top" | "side" | "icons") {
             s.appearance.nav = "top".into();
         }
+        if !matches!(s.appearance.snow.as_str(), "winter" | "on" | "off") {
+            s.appearance.snow = "winter".into();
+        }
+        s.appearance.snow_size = if s.appearance.snow_size.is_finite() { s.appearance.snow_size.clamp(0.5, 2.5) } else { 1.0 };
+        s.appearance.snow_speed = if s.appearance.snow_speed.is_finite() { s.appearance.snow_speed.clamp(0.25, 2.5) } else { 1.0 };
         if !s.appearance.ui.is_object() || s.appearance.ui.to_string().len() > 32 * 1024 {
             s.appearance.ui = serde_json::json!({});
         }

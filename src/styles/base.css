@@ -100,6 +100,31 @@
   color-scheme: light;
 }
 
+:root[data-theme="winter"] {
+  --bg: #142030;
+  --panel: #192737;
+  --panel-2: #1f3045;
+  --panel-3: #111b27;
+  --panel-4: #13202d;
+  --chip: #1f3045;
+  --chip-active: #283e57;
+  --chip-hover: #24384f;
+  --field: #172433;
+  --border: #31495f;
+  --border-soft: #253a4f;
+  --border-strong: #4a6783;
+  --hairline: rgba(220, 238, 255, 0.06);
+  --panel-border: rgba(210, 232, 255, 0.07);
+  --text: #f3f8ff;
+  --text-dim: #b4c6d8;
+  --text-faint: #6c849c;
+  --text-ghost: #4a5e72;
+  --accent-bg: color-mix(in srgb, var(--accent) 10%, #192737);
+  --accent-bg-hover: color-mix(in srgb, var(--accent) 18%, #192737);
+  --danger-bg: #3a2633;
+  --danger-bg-hover: #472d3d;
+}
+
 :root[data-theme="oled"] {
   --bg: #000000;
   --panel: #0b0b0b;

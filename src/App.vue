@@ -20,6 +20,7 @@ const CreateInstance = defineAsyncComponent(() => import("./components/CreateIns
 const UpdateDialog = defineAsyncComponent(() => import("./components/UpdateDialog.vue"));
 const LegalDialog = defineAsyncComponent(() => import("./components/LegalDialog.vue"));
 const LegalGate = defineAsyncComponent(() => import("./components/LegalGate.vue"));
+const Snow = defineAsyncComponent(() => import("./components/Snow.vue"));
 
 const app = useApp();
 const settings = useSettings();
@@ -35,6 +36,12 @@ const bgStyle = computed(() => ({
   filter: bg.value.blur ? `blur(${bg.value.blur}px)` : "none",
   inset: `${-bg.value.blur * 2}px`,
 }));
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const snowing = computed(() => {
+  const a = settings.s?.appearance;
+  if (!a || a.animations === "off" || (a.follow_system_motion && calm)) return false;
+  return a.snow === "on" || (a.snow === "winter" && a.theme === "winter");
+});
 
 onMounted(async () => {
   try {
@@ -69,6 +76,7 @@ onMounted(async () => {
       <strong>Zip could not start</strong>
       <span>{{ fatal }}</span>
     </div>
+    <Snow v-if="snowing" :size="settings.s!.appearance.snow_size" :speed="settings.s!.appearance.snow_speed" />
     <Toasts />
     <Transition name="fade">
       <LoginDialog v-if="app.loginOpen" @close="app.loginOpen = false" />

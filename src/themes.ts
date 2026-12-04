@@ -1,4 +1,5 @@
 export const themes = [
+  { id: "winter", label: "Winter", bg: "#142030", panel: "#1f3045" },
   { id: "dark", label: "Dark", bg: "#262626", panel: "#202020" },
   { id: "oled", label: "OLED", bg: "#000000", panel: "#0b0b0b" },
   { id: "midnight", label: "Midnight", bg: "#161a24", panel: "#222839" },

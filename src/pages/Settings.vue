@@ -32,6 +32,7 @@ const runtimeBusy = ref("");
 const accents = ["#7fcf8b", "#6fa8ff", "#c08cff", "#ff8fb1", "#ffb86b", "#ffe066", "#5fd3c6", "#e0e0e0"];
 const mainColors = ["#1f3a2b", "#1b2a4a", "#3a1f2b", "#2e2147", "#123a40", "#3d3420", "#0d0d0d", "#e9e4da"];
 const themeBg = computed(() => themes.find((t) => t.id === s.value.appearance.theme)?.bg ?? "#262626");
+const snowing = computed(() => s.value.appearance.snow === "on" || (s.value.appearance.snow === "winter" && s.value.appearance.theme === "winter"));
 
 function setMain(color: string | null) {
   store.editUi((d) => {
@@ -274,6 +275,22 @@ onMounted(() => {
                 <span>{{ t.label }}</span>
               </button>
             </div>
+          </div>
+          <div class="opt">
+            <div><b>Snow</b><small>Snowflakes falling across Zip. Clicks go right through. Off while animations are off.</small></div>
+            <div class="seg">
+              <button :class="{ on: s.appearance.snow === 'winter' }" @click="s.appearance.snow = 'winter'">Winter theme</button>
+              <button :class="{ on: s.appearance.snow === 'on' }" @click="s.appearance.snow = 'on'">Every theme</button>
+              <button :class="{ on: s.appearance.snow === 'off' }" @click="s.appearance.snow = 'off'">Off</button>
+            </div>
+          </div>
+          <div class="opt">
+            <div><b>Snowflake size</b><small>{{ Math.round(s.appearance.snow_size * 100) }}%</small></div>
+            <input v-model.number="s.appearance.snow_size" class="range" type="range" min="0.5" max="2.5" step="0.1" :disabled="!snowing" :style="rangeFill(s.appearance.snow_size, 0.5, 2.5)" />
+          </div>
+          <div class="opt">
+            <div><b>Snow speed</b><small>{{ Math.round(s.appearance.snow_speed * 100) }}%</small></div>
+            <input v-model.number="s.appearance.snow_speed" class="range" type="range" min="0.25" max="2.5" step="0.05" :disabled="!snowing" :style="rangeFill(s.appearance.snow_speed, 0.25, 2.5)" />
           </div>
           <div class="opt">
             <div><b>Accent color</b><small>Used for primary buttons, toggles and highlights.</small></div>

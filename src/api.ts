@@ -38,6 +38,9 @@ export interface Settings {
     background_dim: number;
     follow_system_motion: boolean;
     nav: "top" | "side" | "icons";
+    snow: "winter" | "on" | "off";
+    snow_size: number;
+    snow_speed: number;
     ui: Record<string, unknown>;
   };
   minecraft: {
