@@ -7,8 +7,7 @@
   <a href="https://discord.gg/WrbbbhdFXT">Discord</a> ·
   <a href="https://github.com/sc0t6/zipclient/releases/latest">Download</a> ·
   <a href="#building-from-source">Build from source</a> ·
-  <a href="#code-map">Code map</a> ·
-  <a href="CODE_SIGNING_POLICY.md">Code signing policy</a>
+  <a href="#code-map">Code map</a>
 </p>
 
 Zip is a Minecraft launcher for Windows and Linux, built with Tauri 2, Rust and Vue 3. It installs every Minecraft version Mojang publishes (releases, snapshots, beta and alpha) with Vanilla, Fabric, Forge, NeoForge, Quilt or Horizon, keeps each setup in its own instance, installs mods from Modrinth and CurseForge, and can host a Minecraft server on your own PC.
@@ -28,8 +27,6 @@ Java is not needed on the player's machine. Zip downloads the runtime Mojang spe
 | Linux x86_64 | `Zip-Launcher-Portable-linux-x64.tar.gz` | Binary plus a `ZipData` folder that holds everything. |
 
 The Linux packages are attached to the [2.1 release](https://github.com/sc0t6/zipclient/releases/tag/SystemSupportRelease) until the next Linux build. `SHA256SUMS.txt` on each release lists the checksums.
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the [code signing policy](CODE_SIGNING_POLICY.md).
 
 ## Features
 
