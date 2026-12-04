@@ -198,14 +198,17 @@ onMounted(async () => {
   inset: 53px 0 0;
   z-index: 90;
   background: var(--bg);
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 14px;
 }
 
 .card {
   width: min(680px, 100%);
   height: min(520px, 100%);
+  max-height: 100%;
+  min-height: 0;
   border-radius: 13px;
   padding: 18px 22px 16px;
   display: flex;
